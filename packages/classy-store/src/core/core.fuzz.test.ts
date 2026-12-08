@@ -2226,3 +2226,285 @@ describe('core — randomized differential test', () => {
     30_000 + SEEDS * STEPS,
   );
 });
+
+// ── Getters on objects that leave the store ──────────────────────────────────
+
+// A second differential run, for getters on objects that leave the store, are
+// edited while nobody observes them, and come back. Every getter read, live
+// and on a snapshot, is compared with a fresh computation on a plain mirror.
+// It guards the rewrite of getter dependencies (decision 10), whose version
+// stamp must hold for a node outside the store. Same settings as above, with
+// a volume of its own by default.
+
+const DETACHED_SEEDS = setting('FUZZ_SEEDS', 300);
+const DETACHED_STEPS = setting('FUZZ_STEPS', 400);
+
+type FuzzRow = {id: number; v: number};
+type FuzzGroup = {
+  id: number;
+  n: number;
+  rows: FuzzRow[];
+  inner: {x: number; deep: {y: number}};
+  readonly sum: number;
+  readonly label: string;
+  readonly first: FuzzRow | undefined;
+  readonly firstV: number;
+  readonly loop: number;
+};
+type GroupKey = 'sum' | 'label' | 'firstV' | 'loop';
+const GROUP_KEYS: GroupKey[] = ['sum', 'label', 'firstV', 'loop'];
+
+type DetachedCounts = {checks: number; detachedChecks: number};
+
+/** The value a map holds for a key the run put there. */
+function entry<K, V>(map: Map<K, V>, key: K): V {
+  const value = map.get(key);
+  if (value === undefined) throw new Error(`no entry for ${String(key)}`);
+  return value;
+}
+
+/** Run one seed; return the first mismatch, or `undefined`. */
+function runDetachedSeed(
+  seed: number,
+  steps: number,
+  counts: DetachedCounts,
+): string | undefined {
+  const next = random(seed);
+  const pick = <T>(list: T[]): T => list[Math.floor(next() * list.length)];
+  const chance = (p: number) => next() < p;
+  let ids = 0;
+
+  // The mirror: plain data, updated beside every store write.
+  const mirrorGroups = new Map<
+    number,
+    {n: number; rows: number[]; x: number; y: number}
+  >();
+  const mirrorRows = new Map<number, number>();
+  const mirrorSlots: number[] = [];
+  // Proxies kept by "user code".
+  const keptGroups = new Map<number, FuzzGroup>();
+  const keptRows = new Map<number, FuzzRow>();
+  const keptInner = new Map<number, FuzzGroup['inner']>();
+  const keptDeep = new Map<number, FuzzGroup['inner']['deep']>();
+  const keptLists: {list: FuzzRow[]; ids: number[]}[] = [];
+  const stops: (() => void)[] = [];
+
+  const newRow = (): FuzzRow => {
+    const id = ++ids;
+    mirrorRows.set(id, id);
+    return {id, v: id};
+  };
+  const makeGroup = (): FuzzGroup => {
+    const id = ++ids;
+    const rows = [newRow(), newRow()];
+    mirrorGroups.set(id, {n: 0, rows: rows.map((row) => row.id), x: 1, y: 1});
+    return {
+      id,
+      n: 0,
+      rows,
+      inner: {x: 1, deep: {y: 1}},
+      get sum() {
+        let total = this.n;
+        for (const row of this.rows) total += row.v;
+        return total + this.inner.x + this.inner.deep.y;
+      },
+      get label() {
+        return `g${this.id}:${this.sum}`;
+      },
+      get first() {
+        return this.rows[0];
+      },
+      get firstV() {
+        const first = this.first;
+        return first ? first.v : -1;
+      },
+      get loop() {
+        let total = 0;
+        for (let i = 0; i < this.rows.length; i++) total += this.rows[i].v;
+        return total;
+      },
+    };
+  };
+  const expected = (id: number): Record<GroupKey, number | string> => {
+    const group = entry(mirrorGroups, id);
+    const values = group.rows.map((rowId) => entry(mirrorRows, rowId));
+    const loop = values.reduce((a, b) => a + b, 0);
+    const sum = group.n + loop + group.x + group.y;
+    return {
+      sum,
+      label: `g${id}:${sum}`,
+      firstV: values.length ? values[0] : -1,
+      loop,
+    };
+  };
+
+  const root = createClassyStore({slots: [] as FuzzGroup[], tick: 0});
+  const keep = (group: FuzzGroup) => {
+    keptGroups.set(group.id, group);
+    keptInner.set(group.id, group.inner);
+    keptDeep.set(group.id, group.inner.deep);
+    for (const row of group.rows) keptRows.set(row.id, row);
+  };
+  const addGroup = () => {
+    root.slots.push(makeGroup());
+    const group = root.slots[root.slots.length - 1];
+    mirrorSlots.push(group.id);
+    keep(group);
+  };
+  for (let i = 0; i < 3; i++) addGroup();
+
+  const attached = (id: number) => mirrorSlots.includes(id);
+  const check = (step: number, what: string): string | undefined => {
+    const id = pick([...keptGroups.keys()]);
+    const group = entry(keptGroups, id);
+    const want = expected(id);
+    const where = attached(id) ? 'attached' : 'detached';
+    for (const key of GROUP_KEYS.filter(() => chance(0.6))) {
+      counts.checks++;
+      if (!attached(id)) counts.detachedChecks++;
+      if (group[key] !== want[key]) {
+        return `seed ${seed} step ${step} after "${what}": group ${id} (${where}) ${key} is ${group[key]}, the mirror says ${want[key]}`;
+      }
+    }
+    if (chance(0.15)) {
+      const frozen = snapshot(group);
+      for (const key of GROUP_KEYS) {
+        counts.checks++;
+        if (frozen[key] !== want[key]) {
+          return `seed ${seed} step ${step} after "${what}": snapshot of group ${id} (${where}) ${key} is ${frozen[key]}, the mirror says ${want[key]}`;
+        }
+      }
+    }
+    return undefined;
+  };
+
+  for (let step = 0; step < steps; step++) {
+    const id = pick([...keptGroups.keys()]);
+    const group = entry(keptGroups, id);
+    const mirror = entry(mirrorGroups, id);
+    const roll = next();
+    let what: string;
+    if (roll < 0.12) {
+      what = 'write n';
+      group.n = ++mirror.n;
+    } else if (roll < 0.3) {
+      what = 'write a row';
+      const rowId = pick([...keptRows.keys()]);
+      const value = Math.floor(next() * 100);
+      entry(keptRows, rowId).v = value;
+      mirrorRows.set(rowId, value);
+    } else if (roll < 0.38) {
+      what = 'write inner.x';
+      entry(keptInner, id).x = ++mirror.x;
+    } else if (roll < 0.46) {
+      what = 'write inner.deep.y';
+      entry(keptDeep, id).y = ++mirror.y;
+    } else if (roll < 0.54) {
+      what = 'push a row';
+      if (chance(0.5)) {
+        const row = newRow();
+        group.rows.push(row);
+        mirror.rows.push(row.id);
+        keptRows.set(row.id, group.rows[group.rows.length - 1]);
+      } else {
+        const rowId = pick([...keptRows.keys()]);
+        group.rows.push(entry(keptRows, rowId));
+        mirror.rows.push(rowId);
+      }
+    } else if (roll < 0.6) {
+      what = 'remove a row';
+      if (chance(0.5)) {
+        group.rows.pop();
+        mirror.rows.pop();
+      } else {
+        group.rows.shift();
+        mirror.rows.shift();
+      }
+    } else if (roll < 0.66) {
+      what = 'replace rows';
+      keptLists.push({list: group.rows, ids: mirror.rows});
+      const rowIds = [...keptRows.keys()].filter(() => chance(0.3)).slice(0, 4);
+      group.rows = rowIds.map((rowId) => entry(keptRows, rowId));
+      mirror.rows = [...rowIds];
+    } else if (roll < 0.7) {
+      what = 'edit a list that was replaced';
+      if (keptLists.length) {
+        const old = pick(keptLists);
+        const row = newRow();
+        old.list.push(row);
+        old.ids.push(row.id);
+        keptRows.set(row.id, old.list[old.list.length - 1]);
+      }
+    } else if (roll < 0.74) {
+      what = 'put a replaced list back';
+      if (keptLists.length) {
+        const index = Math.floor(next() * keptLists.length);
+        const old = keptLists.splice(index, 1)[0];
+        keptLists.push({list: group.rows, ids: mirror.rows});
+        group.rows = old.list;
+        mirror.rows = old.ids;
+      }
+    } else if (roll < 0.82) {
+      if (attached(id)) {
+        what = 'detach the group';
+        const index = mirrorSlots.indexOf(id);
+        if (chance(0.5)) root.slots.splice(index, 1);
+        else root.slots = root.slots.filter((_, i) => i !== index);
+        mirrorSlots.splice(index, 1);
+      } else {
+        what = 'reattach the group';
+        root.slots.push(group);
+        mirrorSlots.push(id);
+      }
+    } else if (roll < 0.86) {
+      what = 'add a group';
+      addGroup();
+    } else if (roll < 0.93) {
+      what = 'subscribe';
+      const target: object = pick<object>([
+        group,
+        entry(keptInner, id),
+        entry(keptDeep, id),
+        group.rows,
+        entry(keptRows, pick([...keptRows.keys()])),
+      ]);
+      stops.push(
+        subscribe(target, () => {}, chance(0.5) ? {sync: true} : undefined),
+      );
+    } else if (roll < 0.97) {
+      what = 'unsubscribe';
+      if (stops.length) stops.splice(Math.floor(next() * stops.length), 1)[0]();
+    } else {
+      what = 'snapshot the root';
+      snapshot(root);
+      root.tick++;
+    }
+    if (chance(0.5)) {
+      const failure = check(step, what);
+      if (failure) {
+        return `${failure}. Replay: FUZZ_FIRST_SEED=${seed} FUZZ_SEEDS=1 FUZZ_STEPS=${step + 1} bun test src/core/core.fuzz.test.ts --testNamePattern 'outside the store'`;
+      }
+    }
+  }
+  for (const stop of stops) stop();
+  return undefined;
+}
+
+describe('core — randomized differential test of getters outside the store', () => {
+  test(
+    'getters on objects that leave the store, are edited and come back match a plain mirror',
+    () => {
+      const counts: DetachedCounts = {checks: 0, detachedChecks: 0};
+      const failures: string[] = [];
+      for (let seed = FIRST_SEED; seed < FIRST_SEED + DETACHED_SEEDS; seed++) {
+        const failure = runDetachedSeed(seed, DETACHED_STEPS, counts);
+        if (failure) failures.push(failure);
+      }
+      expect(failures.slice(0, 5)).toEqual([]);
+      // The run reads getters on groups outside the store, or it guards nothing.
+      expect(counts.detachedChecks).toBeGreaterThan(0);
+      expect(counts.checks).toBeGreaterThan(counts.detachedChecks);
+    },
+    30_000 + DETACHED_SEEDS * DETACHED_STEPS,
+  );
+});

@@ -154,3 +154,25 @@ describe('computed getters — snapshot memoization', () => {
     expect(Object.isFrozen(snap)).toBe(true);
   });
 });
+
+describe('computed getters — a getter that returns a node, on snapshots', () => {
+  it('gives a getter that reads a node returned by another getter the new result on the next snapshot', () => {
+    class Model {
+      rows = [{p: 1}];
+
+      get first(): {p: number} {
+        return this.rows[0];
+      }
+
+      get firstP(): number {
+        return this.first.p;
+      }
+    }
+    const store = createClassyStore(new Model());
+    expect(snapshot(store).firstP).toBe(1);
+
+    store.rows[0].p = 2;
+
+    expect(snapshot(store).firstP).toBe(2);
+  });
+});

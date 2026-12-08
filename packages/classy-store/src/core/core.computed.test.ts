@@ -544,3 +544,120 @@ describe('computed getters — write proxy memoization', () => {
     expect(snapshot(s).total).toBe(1);
   });
 });
+
+// ── Guards for the rewrite of getter dependencies (decision 10) ─────────────
+
+/** The value a read returns, or the message of the error it throws. */
+function readOrMessage(read: () => unknown): unknown {
+  try {
+    return read();
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+describe('computed getters — guards for the rewrite of dependencies', () => {
+  it('does not run a getter that the current path no longer reads while it checks the cache', () => {
+    const runs = {heavy: 0, pick: 0};
+    class Model {
+      enabled = true;
+      n = 1;
+
+      get heavy(): number {
+        runs.heavy++;
+        if (this.n > 5) throw new Error('heavy must not run now');
+        return this.n * 100;
+      }
+
+      get pick(): number {
+        runs.pick++;
+        return this.enabled ? this.heavy : 0;
+      }
+    }
+    const store = createClassyStore(new Model());
+    expect(store.pick).toBe(100);
+
+    store.enabled = false;
+    store.n = 9; // heavy would throw if it ran
+
+    expect(store.pick).toBe(0);
+    expect(runs.heavy).toBe(1);
+  });
+
+  it('runs again a getter that threw before it read anything, and returns its result once it can', () => {
+    const outside = {ready: false};
+    class Model {
+      get strict(): string {
+        if (!outside.ready) throw new RangeError('not ready');
+        return 'ready';
+      }
+    }
+    const store = createClassyStore(new Model());
+    expect(() => store.strict).toThrow('not ready');
+    expect(() => store.strict).toThrow('not ready');
+
+    outside.ready = true;
+
+    // Whether the error is cached is unspecified; that it is not kept once
+    // the getter can answer is the guard.
+    expect(store.strict).toBe('ready');
+  });
+
+  it('reports a cycle that a write closes, from the getter read, and works again once a write opens it', () => {
+    class Model {
+      looped = true;
+
+      get a(): number {
+        return this.looped ? this.b : 0;
+      }
+
+      get b(): number {
+        return this.a + 1;
+      }
+    }
+    const store = createClassyStore(new Model());
+    expect(readOrMessage(() => store.b)).toBe(
+      '@codebelt/classy-store [getter-cycle]: b → a → b',
+    );
+    expect(readOrMessage(() => store.a)).toBe(
+      '@codebelt/classy-store [getter-cycle]: a → b → a',
+    );
+
+    store.looped = false;
+    expect([store.b, store.a]).toEqual([1, 0]);
+
+    store.looped = true;
+    expect(readOrMessage(() => store.b)).toBe(
+      '@codebelt/classy-store [getter-cycle]: b → a → b',
+    );
+  });
+
+  it('gives a getter that catches a cycle error its fallback, also after an unrelated write, and the right result once the cycle opens', () => {
+    class Model {
+      looped = true;
+      other = 0;
+
+      get a(): number {
+        try {
+          return this.looped ? this.b : 0;
+        } catch {
+          return -1;
+        }
+      }
+
+      get b(): number {
+        return this.a + 1;
+      }
+    }
+    const store = createClassyStore(new Model());
+    expect(readOrMessage(() => store.b)).toBe(0);
+    expect(readOrMessage(() => store.b)).toBe(0);
+
+    store.other = 1;
+    expect(readOrMessage(() => store.b)).toBe(0);
+
+    store.looped = false;
+    expect(readOrMessage(() => store.b)).toBe(1);
+    expect(readOrMessage(() => store.a)).toBe(0);
+  });
+});
