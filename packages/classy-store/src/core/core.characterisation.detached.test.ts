@@ -656,6 +656,21 @@ describe('what the collector can free', () => {
   // Each test builds the objects it expects to be freed inside a helper
   // function, so that no local variable of the test itself refers to them.
 
+  // JavaScriptCore scans the machine stack conservatively, so a stale value
+  // there can keep one object alive however often the collector runs; CI saw
+  // this once for a callback. A leak keeps every object the scenario makes,
+  // so the scenario runs again with fresh objects, up to three times, before
+  // a test fails.
+  async function isCollectedInOneOf(
+    make: () => WeakRef<object>,
+    tries = 3,
+  ): Promise<boolean> {
+    for (let attempt = 0; attempt < tries; attempt++) {
+      if (await isCollected(make())) return true;
+    }
+    return false;
+  }
+
   it('a store that is dropped while one of its children is held is collected, and the child goes on working', async () => {
     const dropStore = () => {
       const store = createClassyStore({child: {n: 1}, label: 'dropped'});
@@ -735,7 +750,7 @@ describe('what the collector can free', () => {
         return new WeakRef(callback);
       };
 
-      expect(await isCollected(subscribeAndStop())).toBe(true);
+      expect(await isCollectedInOneOf(subscribeAndStop)).toBe(true);
 
       expect(store.n).toBe(1);
     },
