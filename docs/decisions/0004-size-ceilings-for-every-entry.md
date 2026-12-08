@@ -255,6 +255,7 @@ so the first column of both tables holds the commit's subject.
 | fix(core): use one kind of getter dependency, stamped with its node's version             | `.`   |          4,541 |      4,632 |
 | fix(getters): record a dependency on a getter that threw, on both layers                  | `.`   |          4,573 |      4,665 |
 | feat(getters): throw when a getter writes the object it is computed on, on the live store | `.`   |          4,615 |      4,708 |
+| feat(getters): throw when a snapshot getter writes `this`, in any code                    | `.`   |          4,645 |      4,738 |
 
 ## Changes to the tooling
 

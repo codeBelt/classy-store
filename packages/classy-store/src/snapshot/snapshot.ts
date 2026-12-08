@@ -1,5 +1,10 @@
 import {markToTrack} from 'proxy-compare';
-import {getInternal, getterCycleError, registerSnapshot} from '../core/core';
+import {
+  codedMessage,
+  getInternal,
+  getterCycleError,
+  registerSnapshot,
+} from '../core/core';
 import type {StoreInternal} from '../core/ownership';
 import type {Snapshot} from '../types';
 import {mapOwnArrayElements} from '../utils/internal/internal';
@@ -61,6 +66,15 @@ const crossSnapshotMemo = new WeakMap<
   Map<string | symbol, GetterMemoEntry>
 >();
 
+/**
+ * A snapshot is frozen, and a getter must not write to the object it is
+ * computed on (decision 10). The tracker's traps throw themselves, because a
+ * trap that returns `false` is ignored by code that is not strict.
+ */
+function refuseWrite(_target: object, prop: string | symbol): never {
+  throw new TypeError(codedMessage('getter-write', String(prop)));
+}
+
 /** Recorded for a getter that threw: no read gives it. */
 const THREW = Symbol();
 
@@ -100,6 +114,9 @@ function computeWithTracking(
         }
       }
     },
+    set: refuseWrite,
+    defineProperty: refuseWrite,
+    deleteProperty: refuseWrite,
   };
 
   const tracked = new Proxy({}, handler);

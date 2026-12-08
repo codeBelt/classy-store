@@ -1415,14 +1415,18 @@ describe('a getter that writes to the store while it runs', () => {
     }
   });
 
-  // FINDING: on a snapshot the write is dropped without an error, although the snapshot is frozen.
-  it('drops the write on a snapshot: no error, no notification, snapshot and store unchanged', () => {
+  // Finding 39, fixed on a snapshot (decision 10): the write throws, in any code.
+  it('throws on a snapshot as on the store: no notification, snapshot and store unchanged', () => {
     const {store} = createAudited();
     const snap = snapshot(store);
     const listener = watch(store);
 
-    expect(snap.counted).toBe(1);
-    expect(snap.logged).toBe(2);
+    expect(() => snap.counted).toThrow(
+      new TypeError('@codebelt/classy-store [getter-write]: reads'),
+    );
+    expect(() => snap.logged).toThrow(
+      new TypeError('@codebelt/classy-store [getter-write]: log'),
+    );
 
     expect(Object.isFrozen(snap)).toBe(true);
     expect([snap.reads, snap.log]).toEqual([0, '']);

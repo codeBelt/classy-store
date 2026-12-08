@@ -26,10 +26,10 @@ getter.
 
 ## `getter-write`
 
-A getter wrote to the object it is computed on while it ran: an assignment,
-a `delete` or a definition through `this`, or a method the getter called that
-writes that object. It is a `TypeError`, and the text is the field. Nothing
-is written and no subscriber is told.
+A getter wrote to the object it is computed on while it ran, on the store or
+on a snapshot: an assignment, a `delete` or a definition through `this`, or a
+method the getter called that writes that object. It is a `TypeError`, and
+the text is the field. Nothing is written and no subscriber is told.
 
 A getter computes a value; it must not change the store it reads. Move the
 write into a method, and call that method before you read the getter. To

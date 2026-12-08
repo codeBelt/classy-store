@@ -1,5 +1,5 @@
-import {describe, expect, it} from 'bun:test';
-import {createClassyStore} from '../core/core';
+import {describe, expect, it, mock} from 'bun:test';
+import {createClassyStore, subscribe} from '../core/core';
 import {snapshot} from './snapshot';
 
 /** Helper: flush the queueMicrotask-based batching. */
@@ -429,5 +429,150 @@ describe('computed getters — a getter that reads a getter which threw, on snap
     store.ready = true;
 
     expect(snapshot(store).safe).toBe('[ready]');
+  });
+});
+
+describe('computed getters — a getter that writes, on snapshots', () => {
+  const message = (field: string) =>
+    `@codebelt/classy-store [getter-write]: ${field}`;
+
+  /** A synchronous subscriber, so a notification is seen at once. */
+  function watch(store: object) {
+    const listener = mock(() => {});
+    subscribe(store, listener, {sync: true});
+    return listener;
+  }
+
+  it('throws a TypeError that names the field when it fills a cache field', () => {
+    class Model {
+      n = 2;
+      cache?: number;
+
+      get doubled(): number {
+        this.cache ??= this.n * 2;
+        return this.cache;
+      }
+    }
+    const store = createClassyStore(new Model());
+    const listener = watch(store);
+    const snap = snapshot(store);
+
+    expect(() => snap.doubled).toThrow(new TypeError(message('cache')));
+    expect(snap.cache).toBeUndefined();
+    expect(store.cache).toBeUndefined();
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('throws when a method the getter calls writes `this`', () => {
+    class Model {
+      count = 0;
+
+      bump() {
+        this.count++;
+      }
+
+      get bumped(): number {
+        this.bump();
+        return this.count;
+      }
+    }
+    const store = createClassyStore(new Model());
+    const listener = watch(store);
+
+    expect(() => snapshot(store).bumped).toThrow(
+      new TypeError(message('count')),
+    );
+    expect(store.count).toBe(0);
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('throws for a definition through `this`', () => {
+    const store = createClassyStore({
+      n: 1,
+      get defined(): number {
+        Object.defineProperty(this, 'n', {value: 9});
+        return this.n;
+      },
+    });
+
+    expect(() => snapshot(store).defined).toThrow(new TypeError(message('n')));
+    expect(store.n).toBe(1);
+  });
+
+  it.each([
+    ['an assignment', 'this.n = 5; return this.n;'],
+    ['a delete', 'delete this.n; return this.n;'],
+    [
+      'a definition',
+      'Object.defineProperty(this, "n", {value: 9}); return this.n;',
+    ],
+  ])(
+    'throws for %s in a getter compiled as code that is not strict',
+    (_name, body) => {
+      const make = Function(`return {n: 1, get v() { ${body} }}`) as () => {
+        n: number;
+        readonly v: number;
+      };
+      const store = createClassyStore(make());
+      const snap = snapshot(store);
+
+      expect(() => snap.v).toThrow(new TypeError(message('n')));
+      expect(snap.n).toBe(1);
+      expect(store.n).toBe(1);
+    },
+  );
+
+  it('throws in strict code for a write to a child, which is frozen', () => {
+    const store = createClassyStore({
+      child: {x: 0},
+      list: [] as number[],
+      get written(): number {
+        this.child.x = 1;
+        return this.child.x;
+      },
+      get pushed(): number {
+        this.list.push(1);
+        return this.list.length;
+      },
+    });
+    const snap = snapshot(store);
+
+    expect(() => snap.written).toThrow(TypeError);
+    expect(() => snap.pushed).toThrow(TypeError);
+    expect([store.child.x, store.list.length]).toEqual([0, 0]);
+  });
+
+  it('ignores a write to a frozen child in code that is not strict', () => {
+    const make = Function(
+      'return {child: {x: 0}, get v() { this.child.x = 1; return this.child.x; }}',
+    ) as () => {child: {x: number}; readonly v: number};
+    const store = createClassyStore(make());
+
+    expect(snapshot(store).v).toBe(0);
+    expect(store.child.x).toBe(0);
+  });
+
+  it('writes another store, and builds and writes a store inside the getter', () => {
+    const other = createClassyStore({n: 0});
+    const listener = watch(other);
+    class Inner {
+      n = 0;
+
+      set(value: number) {
+        this.n = value;
+      }
+    }
+    const store = createClassyStore({
+      get v(): number {
+        other.n = 1;
+        const inner = createClassyStore(new Inner());
+        inner.set(7);
+        return other.n + inner.n;
+      },
+    });
+
+    expect(snapshot(store).v).toBe(8);
+    expect(other.n).toBe(1);
+    expect(listener).toHaveBeenCalledTimes(1);
   });
 });
