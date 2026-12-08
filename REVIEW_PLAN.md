@@ -250,8 +250,18 @@ commit. Its working results are in `review/stage-4/`.
   its scenario again with fresh objects, up to three times, before it
   fails. A leak still fails it.
 
-**Next:** T-16 (an object from another realm, decision 9), then
-checkpoint 3.
+- T-16 at `6d7d46a`: a plain object from another realm is state, built
+  without the cache per prototype. The main entry is 4,419 bytes (65 over
+  the 4,354 before, against an estimate of 81), budget 4,508; against
+  decision 4's estimates it now runs 7 bytes under for the decisions done
+  so far. Its timing was not taken: other work held the machine at 95% CPU.
+- **The timings of T-15 and T-16 are owed.** Checkpoint 3 times T-14
+  (`6ccbe33`), T-15 (`f1799c9`) and T-16 together on a quiet machine, in
+  alternating rounds (`store.read`, `store.method`, `create.small`,
+  `create.rows`); T-16's condition is `create.small` and `create.rows`
+  inside the spread of T-15. Step 4 does not start before that passes.
+
+**Next:** checkpoint 3, then step 4 (getters, T-17 to T-23).
 
 The throwaway worktrees of the step 7 fixers are in the scratchpad, on the
 branches `step7/fix-spec`, `step7/fix-records` and `step7/fix-tasks`, which
