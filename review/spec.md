@@ -1311,9 +1311,10 @@ an array is handed out as it is.
    getter that calls a function held in a field sees a later replacement.
 5. **The short path.** Once an object has handed out the method for a
    function, a later read skips the property's descriptor as long as the
-   object is extensible, no definition through the store has made one of its
+   object is not frozen, no definition through the store has made one of its
    properties read-only, and the function is not frozen. A function on the
-   prototype chain never needs the descriptor.
+   prototype chain never needs the descriptor. (Decision 1 said "extensible";
+   T-14 changed it, and the decision says why.)
 6. **The one read that can still throw.** After the store has handed out a
    method, a definition made on the raw object behind the store that makes
    that property read-only makes the next read throw a `TypeError`. This is

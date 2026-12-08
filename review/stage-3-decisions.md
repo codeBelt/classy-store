@@ -138,9 +138,21 @@ that calls a function held in a field sees a later replacement.
 path.** The full test asks for the property's descriptor, which is what
 makes a read-only property safe to read. Once an object has handed out the
 method for a function, a later read skips the descriptor as long as the
-object is extensible, no definition through the store has made one of its
+object is not frozen, no definition through the store has made one of its
 properties read-only, and the function is not frozen. A function on the
 prototype chain never needs the descriptor.
+
+_Changed in stage 4 (T-14)._ This paragraph first said "as long as the
+object is extensible". On V8, `Object.isExtensible` costs about 11.6
+nanoseconds a call and `Object.isFrozen` about 6.5, and with the first a
+read and call of an arrow function held in a field missed its limit of 1.6
+times on Node. The two tests differ only for a raw object made
+non-extensible without being frozen, for example sealed: the short path now
+goes on handing out the method it handed out before. If a property of that
+object is then made read-only behind the store, the next read throws, which
+is the case "One read can still throw" names below, and in the unspecified
+list. A freeze through the store, or of the raw object, still turns the
+short path off.
 
 **How this entry got here.** It is the fourth form, and each review changed
 it.

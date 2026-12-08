@@ -54,24 +54,25 @@ function inheritedAccessorHolder(
 
 /**
  * The object that holds an accessor for `prop` as seen from the node's raw
- * object, or `null` for data. An own key is data unless the node has an own
- * accessor, so the common read allocates no descriptor.
+ * object; `undefined` for an own data property, and `null` for an inherited
+ * or missing one. An own key is data unless the node has an own accessor, so
+ * the common read allocates no descriptor.
  */
 function accessorHolder(
   internal: StoreInternal,
   prop: string | symbol,
-): object | null {
+): object | null | undefined {
   const target = internal.target;
   if (!hasOwn.call(target, prop)) {
     return inheritedAccessorHolder(Object.getPrototypeOf(target), prop);
   }
-  if (!internal.ownAccessors) return null;
+  if (!internal.ownAccessors) return undefined;
   // `hasOwnProperty` found a descriptor for the key a line above.
   const desc = Object.getOwnPropertyDescriptor(
     target,
     prop,
   ) as PropertyDescriptor;
-  return 'value' in desc ? null : target;
+  return 'value' in desc ? undefined : target;
 }
 
 /** How many keys the table of one prototype holds. For tests. */
@@ -340,26 +341,81 @@ function settleTransaction(): void {
   }
 }
 
+type Method = (...args: unknown[]) => unknown;
+
+/** Every method a store handed out, and the function it wraps. */
+const methodSources = new WeakMap<object, Method>();
+
 /**
  * Bind a method to its proxy and run each call as a transaction. Versions
  * advance with every write, so reads inside the call are current, but
  * synchronous subscribers hear about it once, after the outermost call returns
- * or throws. A sort of n rows is then one notification rather than n.
+ * or throws. A sort of n rows is then one notification rather than n. The
+ * method is named after the key it was first read under.
  */
 function transactional(
-  method: (...args: unknown[]) => unknown,
-  receiver: object,
-): (...args: unknown[]) => unknown {
-  return function (...args: unknown[]) {
-    // A class stored as data stays constructible, as a bound function would.
+  method: Method,
+  proxy: object,
+  key: string | symbol,
+): Method {
+  const wrapper = function (...args: unknown[]) {
+    // A constructor written as a `function` stays constructible, as a bound
+    // function would.
     if (new.target) return Reflect.construct(method, args);
     transactionDepth++;
     try {
-      return Reflect.apply(method, receiver, args);
+      return Reflect.apply(method, proxy, args);
     } finally {
       settleTransaction();
     }
   };
+  Object.defineProperty(wrapper, 'name', {value: String(key)});
+  methodSources.set(wrapper, method);
+  return wrapper;
+}
+
+/**
+ * The method of `fn` in a node's table, made on its first read and bound to
+ * the node's proxy, whatever object that read came through.
+ */
+function methodOf(
+  methods: WeakMap<object, Method>,
+  fn: Method,
+  proxy: object,
+  key: string | symbol,
+): Method {
+  let method = methods.get(fn);
+  if (!method) {
+    method = transactional(fn, proxy, key);
+    methods.set(fn, method);
+  }
+  return method;
+}
+
+/** A method a node handed out is written to it as the function it wraps. */
+function sourceOf(
+  methods: WeakMap<object, Method> | undefined,
+  value: unknown,
+): unknown {
+  // `WeakMap.get` answers `undefined` for a value that is not an object.
+  const source = methodSources.get(value as object);
+  return methods?.get(source as object) === value ? source : value;
+}
+
+/**
+ * A function in an own field that is handed out as it is: a class or a
+ * built-in constructor, whose own `prototype` is read-only, or a method a
+ * store handed out. A `function` and a generator have a writable `prototype`;
+ * an arrow function, a shorthand method, an `async` and a bound function have
+ * none, and pay one `hasOwn` only.
+ */
+function isClassOrMethod(fn: object): boolean {
+  return (
+    hasOwn.call(fn, 'prototype') &&
+    (!(Object.getOwnPropertyDescriptor(fn, 'prototype') as PropertyDescriptor)
+      .writable ||
+      methodSources.has(fn))
+  );
 }
 
 /**
@@ -510,11 +566,10 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
   const existing = targetNodes.get(target) ?? internalsMap.get(target);
   if (existing) return existing;
 
-  /** Cache for bound methods so we return the same reference each time. */
-  const boundMethods = new Map<
-    string | symbol,
-    (...args: unknown[]) => unknown
-  >();
+  /** One method per function, made on the first method read of this node. */
+  let methods: WeakMap<object, Method> | undefined;
+  /** Set once a definition through the store made a property read-only. */
+  let lockedKeys = false;
 
   const proxy = new Proxy(target, {
     set(_target, prop, incoming, receiver) {
@@ -526,6 +581,8 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
       if (typeof incoming === 'object') {
         const object = trackedSnapshots.get(incoming as object) ?? incoming;
         value = internalsMap.get(object as object)?.target ?? object;
+      } else if (typeof incoming === 'function') {
+        value = sourceOf(methods, incoming);
       }
       if (accessorHolder(internal, prop)) {
         // Setters perform their own writes. Use the proxy as `this` so nested
@@ -567,9 +624,6 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
         }
       }
 
-      // Drop any cached bound method — the previous binding is dead now.
-      boundMethods.delete(prop);
-
       notifyMutation(internal);
       return written;
     },
@@ -589,17 +643,44 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
 
       const value = Reflect.get(_target, prop);
 
-      // 2. Methods: bind to the proxy so `this.prop = x` goes through SET trap,
-      // and run each call as one transaction.
+      // 2. Methods (decision 1): bound to the proxy so `this.prop = x` goes
+      // through the SET trap, and each call run as one transaction. A method
+      // is a function on the prototype chain, but not `constructor`; or a
+      // function an object that is not an array holds itself, unless it is a
+      // class or a built-in constructor, a method a store handed out, frozen,
+      // a store, or the value of a read-only property. The object itself is
+      // never changed.
       if (typeof value === 'function') {
-        const method = value as (...args: unknown[]) => unknown;
-        // Array prototype methods should not be cached the same way as class methods.
-        if (Array.isArray(_target)) return transactional(method, receiver);
-        const cached = boundMethods.get(prop);
-        if (cached) return cached;
-        const bound = transactional(method, receiver);
-        boundMethods.set(prop, bound);
-        return bound;
+        if (holder === null) {
+          if (prop !== 'constructor') {
+            methods ??= new WeakMap();
+            return methodOf(methods, value, proxy, prop);
+          }
+        } else if (!Array.isArray(_target)) {
+          // A later replacement of the field must reach a getter that calls it.
+          recordDep(internal, prop, value);
+          // The short path: a method already handed out, while no property can
+          // have become read-only through the store or by a freeze since. A
+          // freeze of the raw object is told by `isFrozen`, which V8 answers
+          // in about half the time `isExtensible` takes.
+          const known = methods?.get(value);
+          if (
+            known &&
+            !lockedKeys &&
+            !Object.isFrozen(_target) &&
+            !Object.isFrozen(value)
+          )
+            return known;
+          if (
+            isClassOrMethod(value) ||
+            Object.isFrozen(value) ||
+            internalsMap.has(value) ||
+            isReadOnly(Object.getOwnPropertyDescriptor(_target, prop))
+          )
+            return value;
+          methods ??= new WeakMap();
+          return methodOf(methods, value, proxy, prop);
+        }
       }
 
       // Own data edges are indexed before a retained alias can be mutated.
@@ -623,7 +704,10 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
         // the definition locks the property: the engine then demands the
         // value it was given.
         if (!locks(descriptor, before)) {
-          definition = {...descriptor, value: rawOf(descriptor.value)};
+          definition = {
+            ...descriptor,
+            value: sourceOf(methods, rawOf(descriptor.value)),
+          };
         }
       } else if (
         before &&
@@ -644,6 +728,7 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
         prop,
       ) as PropertyDescriptor;
       const isData = 'value' in own;
+      if (isReadOnly(own)) lockedKeys = true;
       if (isData) {
         // A read-only property holds its value as it is, as if frozen all
         // along; an embedded store's proxy is that value and remains a child.
@@ -667,7 +752,6 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
         before.get !== own.get ||
         before.enumerable !== own.enumerable
       ) {
-        boundMethods.delete(prop);
         notifyMutation(internal);
       }
       return true;
@@ -685,7 +769,6 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
         // A getter that read the accessor would not see it go.
         if (wasAccessor) internal.computedCache.clear();
         internal.detach(prop);
-        boundMethods.delete(prop);
         notifyMutation(internal);
       }
       return deleted;

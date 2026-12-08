@@ -600,6 +600,28 @@ class CorrectStore {
 
 The same limitation applies to methods bound to the raw instance in its constructor. JavaScript `#private` fields also cannot be accessed through a proxy receiver; use ordinary fields for reactive state.
 
+### Which functions are methods
+
+A method is a function the store binds to itself and runs as one transaction: synchronous subscribers hear once, when it returns. Every function on an object's prototype chain is a method, except `constructor`.
+
+A function an object holds in its own field is a method too, when you read it through the store: an arrow function, a shorthand method, a `function` declaration or expression, a generator, an `async` or a bound function. A class, a built-in constructor such as `Date`, a frozen function, a store and a function in an array are data, and are handed out as they are.
+
+A class is told by its `prototype`, which a class has read-only. A constructor written as a `function`, or a class compiled to ES5 with a writable `prototype`, is a method: read through the store, its static members are missing and `instanceof` against what you read is false, though `new store.Ctor()` still builds a `Ctor` and leaves the store alone. Hold such a constructor outside the store, or freeze it.
+
+The store never changes your objects. The object you passed in and every snapshot hold each function as you wrote it. Only a read through the store hands out the method.
+
+So a function read through the store is not the function you stored: `store.onSave === cb` is false, and `store.onSave === store.onSave` is true. Compare on a snapshot: `snapshot(store).onSave === cb`.
+
+A method read through the store ignores the `this` its caller passes; it always runs on the store. A function read from a snapshot or from your own object runs with the `this` its caller gives.
+
+Writing a method you read back into the store stores the function it wraps: `store.a = store.a` is no change, and `store.b = store.a` stores `a`'s function. A method read from one store and written into another, or into a list, stays bound to the first store.
+
+Call methods on the live store. A method on a snapshot is the plain function: a shorthand method that writes `this` throws there.
+
+A property that is read-only and not configurable, for example after `Object.freeze(store)`, hands out its function as it is, unbound. Make a property read-only through the store, or freeze the object: a property made read-only on your own object behind the store, after the store has handed out its method, throws on the next read.
+
+A class that uses an arrow-function field writes to the raw object, and no subscriber hears it. Use a prototype method, as [above](#dont-use-arrow-functions-for-methods).
+
 ### Keep computed getters pure
 
 Compute getters from explicit store property reads. Changes to `Date.now()`, random values, or external variables do not invalidate a cached getter. In-place mutation of opaque values does not invalidate it either. If time affects a computed value, store a timestamp and update that field explicitly. In a snapshot getter, `Object.keys(this)` can return an empty array on the first read, and `key in this` can miss a field. The getter receiver tracks direct property reads. For dynamic keys, put the fields in a plain record and read that record explicitly:

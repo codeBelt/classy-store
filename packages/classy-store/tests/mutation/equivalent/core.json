@@ -214,5 +214,14 @@
     "replacement": "true",
     "occurrence": 1,
     "reason": "Performance only: detachTruncatedChildren() removes only the children at an index at or past the array's length, so calling it for any other definition, or for an object that is not an array, removes nothing. The check spares a scan of every child on each definition, which Object.freeze() makes once per element."
+  },
+  {
+    "file": "src/core/core.ts",
+    "scope": "createNode > proxy > set",
+    "mutator": "ConditionalExpression",
+    "original": "typeof incoming === 'function'",
+    "replacement": "true",
+    "occurrence": 1,
+    "reason": "Performance only: sourceOf() answers a value that is not a method it handed out with the value itself, a primitive included, since WeakMap.get answers undefined for a key that is not an object. The test spares two lookups on every write of a primitive."
   }
 ]

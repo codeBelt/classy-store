@@ -1668,8 +1668,7 @@ describe('a getter with a symbol key', () => {
 // ── Static getters ───────────────────────────────────────────────────────────
 
 describe('static getters', () => {
-  // FINDING: store.constructor is a bound wrapper, not the class, so statics are out of reach through it.
-  it('are not reachable through store.constructor, which is not the class', () => {
+  it('are reachable through store.constructor, which is the class', () => {
     class Shape {
       static sides = 4;
 
@@ -1682,9 +1681,9 @@ describe('static getters', () => {
     const store = createClassyStore(new Shape());
     const viaStore = store.constructor as typeof Shape;
 
-    expect(viaStore).not.toBe(Shape);
-    expect(viaStore.sides).toBeUndefined();
-    expect(viaStore.doubled).toBeUndefined();
+    expect(viaStore).toBe(Shape);
+    expect(viaStore.sides).toBe(4);
+    expect(viaStore.doubled).toBe(8);
 
     // The class is still reachable in the other ways, and through a snapshot.
     expect(store).toBeInstanceOf(Shape);
@@ -1693,8 +1692,7 @@ describe('static getters', () => {
     expect(snapshot(store).constructor).toBe(Shape);
   });
 
-  // FINDING: for the same reason a getter that reads `this.constructor` differs between store and snapshot.
-  it('read through this.constructor are undefined on the store and correct on a snapshot', () => {
+  it('read through this.constructor are the same on the store and on a snapshot', () => {
     class Shape {
       static sides = 4;
 
@@ -1704,7 +1702,7 @@ describe('static getters', () => {
     }
     const store = createClassyStore(new Shape());
 
-    expect(store.sides).toBeUndefined();
+    expect(store.sides).toBe(4);
     expect(snapshot(store).sides).toBe(4);
   });
 

@@ -1024,35 +1024,33 @@ describe('functions read through a store', () => {
     expect(snapshot(store).whoAmI).toBe(whoAmI);
   });
 
-  it('a method read from a store array is a new function on every read', () => {
+  it('a method read from a store array is the same function on every read', () => {
     const store = createClassyStore({items: [3, 1, 2]});
     const firstRead = store.items.push;
     const secondRead = store.items.push;
 
-    expect(secondRead).not.toBe(firstRead);
+    expect(secondRead).toBe(firstRead);
   });
 
-  // FINDING: a function held in a store array is wrapped anew on every read, like an array method. It is therefore never equal to anything, and includes() and indexOf() miss even a value that was just read from the same array.
-  it('a function held in a store array is not found by includes() or indexOf(), even when it was just read from that array', () => {
+  it('a function held in a store array is read back as itself, so includes() and indexOf() find it', () => {
     const first = () => 'first';
     const second = () => 'second';
     const store = createClassyStore({callbacks: [first, second]});
     const firstRead = store.callbacks[0];
     const secondRead = store.callbacks[0];
 
-    expect(secondRead).not.toBe(firstRead);
-    expect(store.callbacks.includes(first)).toBe(false);
-    expect(store.callbacks.indexOf(first)).toBe(-1);
-    expect(store.callbacks.includes(firstRead)).toBe(false);
-    expect(store.callbacks.indexOf(store.callbacks[1])).toBe(-1);
-    // Calling an element still runs the original function.
+    expect(secondRead).toBe(firstRead);
+    expect(firstRead).toBe(first);
+    expect(store.callbacks.includes(first)).toBe(true);
+    expect(store.callbacks.indexOf(first)).toBe(0);
+    expect(store.callbacks.includes(firstRead)).toBe(true);
+    expect(store.callbacks.indexOf(store.callbacks[1])).toBe(1);
     expect(store.callbacks[1]()).toBe('second');
-    // The snapshot holds the originals, so the same lookups work there.
+    // The snapshot holds the same functions, so the same lookups work there.
     expect(snapshot(store).callbacks.indexOf(second)).toBe(1);
   });
 
-  // FINDING: because indexOf() returns -1 for every function, the usual way to remove a callback, splice(indexOf(fn), 1), becomes splice(-1, 1) and removes the last callback in the array.
-  it('splice(indexOf(fn), 1) on a store array of functions removes the last function, not the one asked for', () => {
+  it('splice(indexOf(fn), 1) on a store array of functions removes the function asked for', () => {
     const first = () => 'first';
     const second = () => 'second';
     const third = () => 'third';
@@ -1061,22 +1059,21 @@ describe('functions read through a store', () => {
     store.callbacks.splice(store.callbacks.indexOf(first), 1);
 
     expect(snapshot(store).callbacks.map((callback) => callback())).toEqual([
-      'first',
       'second',
+      'third',
     ]);
   });
 
-  // FINDING: a class stored as data is read back as a wrapper function, so its static members are undefined and `instanceof` against the value read from the store is false. Only `new` reaches the class.
-  it('a class stored as data is read back as a wrapper without its static members', () => {
+  it('a class stored as data is read back as itself, with its static members', () => {
     class Model {
       static label = 'model';
       constructor(readonly name: string) {}
     }
     const store = createClassyStore({Model});
 
-    expect(store.Model).not.toBe(Model);
-    expect(store.Model.label).toBeUndefined();
-    expect(new store.Model('row') instanceof store.Model).toBe(false);
+    expect(store.Model).toBe(Model);
+    expect(store.Model.label).toBe('model');
+    expect(new store.Model('row') instanceof store.Model).toBe(true);
     // The snapshot holds the class itself.
     expect(snapshot(store).Model).toBe(Model);
     expect(snapshot(store).Model.label).toBe('model');

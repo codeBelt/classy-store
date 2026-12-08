@@ -489,11 +489,10 @@ describe('the well-known symbols a store is asked for', () => {
     expect(Object.prototype.toString.call(store.items)).toBe('[object Array]');
     expect(Object.prototype.toString.call(store)).toBe('[object Object]');
 
-    // The array's own `constructor` reads as a bound wrapper, not as Array
-    // (the FINDING on `store.constructor` in the getters file), so a derived
-    // array is never a proxy.
+    // The array's `constructor` reads as Array, so a derived array is a plain
+    // array and never a proxy.
     const sliced = store.items.slice();
-    expect(store.items.constructor).not.toBe(Array);
+    expect(store.items.constructor).toBe(Array);
     expect(sliced.constructor).toBe(Array);
     expect(isStoreProxy(sliced)).toBe(false);
     expect(sliced[0]).toBe(store.items[0]);
@@ -680,8 +679,7 @@ describe('assigning __proto__ or calling Object.setPrototypeOf on a store', () =
     expect(store[PROTO]).toBe(Object.prototype);
   });
 
-  // FINDING: a method the store has handed out is cached by name, so a prototype swap never replaces it.
-  it('a method called before a prototype swap keeps the old body for good; one first called after it has the new body', () => {
+  it('a method called before a prototype swap has the new body after it, as does one first called after it', () => {
     class Before {
       count = 2;
 
@@ -710,11 +708,11 @@ describe('assigning __proto__ or calling Object.setPrototypeOf on a store', () =
     Object.setPrototypeOf(store, After.prototype);
 
     expect(store).toBeInstanceOf(After);
-    expect(store.describe()).toBe('before');
+    expect(store.describe()).toBe('after');
     expect(store.later()).toBe('after');
 
     store.count = 3;
-    expect(store.describe()).toBe('before');
+    expect(store.describe()).toBe('after');
     expect(snapshot(store).describe()).toBe('after');
   });
 

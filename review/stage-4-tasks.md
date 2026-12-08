@@ -601,8 +601,9 @@ for T-07.
   `transactional()`). A method of the same object written back is stored as
   the function it wraps; one of another object is stored as it is. A read of
   a function in a field counts as a read for a getter. The short path skips
-  the descriptor for a method already handed out while the object is
-  extensible, no definition through the store made a property read-only, and
+  the descriptor for a method already handed out while the object is not
+  frozen (decision 1 said "extensible"; T-14 changed it, and the decision
+  says why), no definition through the store made a property read-only, and
   the function is not frozen. The object and its snapshots are never changed.
   The old function branch of the `get` trap, with its wrapper per read for
   an array method, goes in this commit.

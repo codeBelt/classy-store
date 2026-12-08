@@ -241,12 +241,13 @@ snapshot (270, record 0046); an index beside live collections (339, record
 One line per commit that grows an entry. A commit cannot name its own hash,
 so the first column of both tables holds the commit's subject.
 
-| Commit                                                                 | Entry | Measured bytes | New budget |
-| ---------------------------------------------------------------------- | ----- | -------------: | ---------: |
-| perf: decide getters from a table per prototype, not a descriptor walk | `.`   |          3,768 |      3,844 |
-| fix: make a delete that removes nothing no change                      | `.`   |          3,776 |      3,852 |
-| fix: make a definition through the store a write                       | `.`   |          3,847 |      3,924 |
-| fix: store raw values on write, and keep a child through a freeze      | `.`   |          3,972 |      4,052 |
+| Commit                                                                            | Entry | Measured bytes | New budget |
+| --------------------------------------------------------------------------------- | ----- | -------------: | ---------: |
+| perf: decide getters from a table per prototype, not a descriptor walk            | `.`   |          3,768 |      3,844 |
+| fix: make a delete that removes nothing no change                                 | `.`   |          3,776 |      3,852 |
+| fix: make a definition through the store a write                                  | `.`   |          3,847 |      3,924 |
+| fix: store raw values on write, and keep a child through a freeze                 | `.`   |          3,972 |      4,052 |
+| feat(core): make a function in a field a method when it is read through the store | `.`   |          4,161 |      4,245 |
 
 ## Changes to the tooling
 
