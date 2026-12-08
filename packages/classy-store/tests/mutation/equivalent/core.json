@@ -46,42 +46,6 @@
   },
   {
     "file": "src/core/core.ts",
-    "scope": "activeTracker",
-    "mutator": "ConditionalExpression",
-    "original": "trackerStack.length > 0",
-    "replacement": "true",
-    "occurrence": 1,
-    "reason": "Same behaviour: with an empty stack the index read gives undefined where the original gives null, and both callers only test the tracker for truthiness."
-  },
-  {
-    "file": "src/core/core.ts",
-    "scope": "activeTracker",
-    "mutator": "EqualityOperator",
-    "original": "trackerStack.length > 0",
-    "replacement": "trackerStack.length >= 0",
-    "occurrence": 1,
-    "reason": "Same behaviour: with an empty stack the index read gives undefined where the original gives null, and both callers only test the tracker for truthiness."
-  },
-  {
-    "file": "src/core/core.ts",
-    "scope": "recordDep",
-    "mutator": "StringLiteral",
-    "original": "'value'",
-    "replacement": "''",
-    "occurrence": 1,
-    "reason": "Same behaviour: `areDepsValid` checks for 'version' and 'computed' and treats every other kind as a value dependency, and nothing else reads `kind`."
-  },
-  {
-    "file": "src/core/core.ts",
-    "scope": "areDepsValid",
-    "mutator": "ConditionalExpression",
-    "original": "!cached",
-    "replacement": "false",
-    "occurrence": 1,
-    "reason": "Unreachable: a computed dependency is recorded only after `evaluateComputed` returned for that getter, which leaves an entry in the node's `computedCache`, and entries are never removed. `cached` is always defined here."
-  },
-  {
-    "file": "src/core/core.ts",
     "scope": "settleTransaction",
     "mutator": "ConditionalExpression",
     "original": "pendingSync.size",
@@ -169,6 +133,33 @@
     "replacement": "false",
     "occurrence": 1,
     "reason": "Performance only: without the flag an own key always gets its descriptor, which says data for every object that has no own accessor, so the answer is the same. The flag spares that descriptor on the most common read, a field of a class instance or a plain object."
+  },
+  {
+    "file": "src/core/core.ts",
+    "scope": "recordDep",
+    "mutator": "ConditionalExpression",
+    "original": "!frame.seen",
+    "replacement": "false",
+    "occurrence": 1,
+    "reason": "Unreachable: `seen` is missing only while a frame checks its cached entry, and nothing reads a property through a store while that frame is on top of the stack. The check reads the raw object and the child map, and a nested getter it brings up to date pushes a frame of its own first. A read through another store proxy from there (a raw object whose prototype is a store) is stopped by the node test before it."
+  },
+  {
+    "file": "src/core/core.ts",
+    "scope": "readRaw",
+    "mutator": "ConditionalExpression",
+    "original": "value === undefined",
+    "replacement": "true",
+    "occurrence": 1,
+    "reason": "Performance only: a value that is not undefined was read from the object, so `prop in target` is true and the value is returned either way. The comparison spares the `in` lookup on almost every read."
+  },
+  {
+    "file": "src/core/core.ts",
+    "scope": "readRaw",
+    "mutator": "BooleanLiteral",
+    "original": "!(prop in target)",
+    "replacement": "(prop in target)",
+    "occurrence": 1,
+    "reason": "Same behaviour: the marker then stands for a property that holds undefined, and undefined for a missing one. The two cases still give different values, the same way when a dependency is recorded and when it is checked, so every check answers as before."
   },
   {
     "file": "src/core/core.ts",

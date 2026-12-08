@@ -40,10 +40,10 @@ const FIRST_SEED = setting('FUZZ_FIRST_SEED', 1);
 /** Ordinary subscribers are told on a microtask: let it run before asserting. */
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-// FINDING: "a live getter that reads a property which does not exist is
-// recomputed on every read", pinned in core.fuzz.findings.test.ts. The run
-// expects a new result on each read in exactly that case.
-const A_MISSING_PROPERTY_DEFEATS_THE_LIVE_GETTER_CACHE = true;
+// Was a finding: "a live getter that reads a property which does not exist is
+// recomputed on every read". Decision 10 records a missing property as a
+// value, so the run expects the cached result in that case too.
+const A_MISSING_PROPERTY_DEFEATS_THE_LIVE_GETTER_CACHE = false;
 
 /** Deterministic PRNG (mulberry32), so a failure names a seed that replays. */
 function random(seed: number): () => number {

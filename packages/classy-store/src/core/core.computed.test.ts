@@ -661,3 +661,259 @@ describe('computed getters — guards for the rewrite of dependencies', () => {
     expect(readOrMessage(() => store.a)).toBe(0);
   });
 });
+
+// ── One kind of dependency (decision 10) ────────────────────────────────────
+
+/**
+ * A raw object behind a store that counts how often the store reads `key`
+ * from it. Checking a cached getter reads a plain dependency from the raw
+ * object, so the count shows how many dependencies the check went through.
+ */
+function countReads<T extends object>(raw: T, key: string) {
+  const reads = {count: 0};
+  const target = new Proxy(raw, {
+    get(object, prop, receiver) {
+      if (prop === key) reads.count++;
+      return Reflect.get(object, prop, receiver);
+    },
+  });
+  return {target, reads};
+}
+
+/**
+ * Levels of diamonds: at each level two getters both read the two getters of
+ * the level below, and the two at the bottom read `x`.
+ */
+function createDiamondLadder(levels: number) {
+  const raw: Record<string, number> = {x: 1, other: 0};
+  const define = (key: string, get: (this: Record<string, number>) => number) =>
+    Object.defineProperty(raw, key, {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+  define('l0a', function () {
+    return this.x;
+  });
+  define('l0b', function () {
+    return this.x + 1;
+  });
+  for (let level = 1; level < levels; level++) {
+    const left = `l${level - 1}a`;
+    const right = `l${level - 1}b`;
+    define(`l${level}a`, function () {
+      return this[left] + this[right];
+    });
+    define(`l${level}b`, function () {
+      return this[left] - this[right];
+    });
+  }
+  const {target, reads} = countReads(raw, 'x');
+  return {store: createClassyStore(target), reads, top: `l${levels - 1}a`};
+}
+
+describe('computed getters — one kind of dependency', () => {
+  it('memoizes a getter that reads a missing property, and runs it again when the property appears or goes', () => {
+    let runs = 0;
+    const store = createClassyStore<{
+      name: string;
+      nickname?: string;
+      other: number;
+      readonly card: {label: string};
+    }>({
+      name: 'Ada',
+      other: 0,
+      get card() {
+        runs++;
+        return {label: this.nickname ?? this.name};
+      },
+    });
+
+    const first = store.card;
+    expect(store.card).toBe(first);
+    store.other = 1;
+    expect(store.card).toBe(first);
+    expect(runs).toBe(1);
+
+    store.nickname = 'Countess';
+    expect(store.card).toEqual({label: 'Countess'});
+    expect(runs).toBe(2);
+
+    delete store.nickname;
+    const missing = store.card;
+    expect(missing).toEqual({label: 'Ada'});
+    expect(store.card).toBe(missing);
+    expect(runs).toBe(3);
+  });
+
+  it('records a field that a loop reads once: checking the cache reads it once', () => {
+    const {target, reads} = countReads(
+      {
+        n: 100,
+        k: 2,
+        other: 0,
+        get total() {
+          let sum = 0;
+          for (let i = 0; i < this.n; i++) sum += this.k;
+          return sum;
+        },
+      },
+      'k',
+    );
+    const store = createClassyStore(target);
+    expect(store.total).toBe(200);
+    expect(reads.count).toBe(100);
+
+    store.other = 1;
+    reads.count = 0;
+
+    expect(store.total).toBe(200);
+    expect(reads.count).toBe(1);
+  });
+
+  it('checks a ladder of diamonds once per getter, not once per path', () => {
+    const {store, reads, top} = createDiamondLadder(12);
+    const result = store[top];
+    expect(reads.count).toBe(2);
+
+    store.other = 1;
+    reads.count = 0;
+    expect(store[top]).toBe(result);
+    expect(reads.count).toBe(2);
+
+    store.x = 2;
+    reads.count = 0;
+    expect(store[top]).not.toBe(result);
+    // Each getter at the bottom checks `x` once and runs once.
+    expect(reads.count).toBe(4);
+  });
+
+  it('keeps a getter that calls a function held in a field memoized until the field is replaced', () => {
+    let runs = 0;
+    const store = createClassyStore({
+      format: (n: number) => `#${n}`,
+      n: 1,
+      other: 0,
+      get label() {
+        runs++;
+        return this.format(this.n);
+      },
+    });
+    expect(store.label).toBe('#1');
+
+    store.other = 1;
+    expect(store.label).toBe('#1');
+    expect(runs).toBe(1);
+
+    store.format = (n: number) => `No. ${n}`;
+    expect(store.label).toBe('No. 1');
+    expect(runs).toBe(2);
+  });
+
+  it('keeps an outer getter memoized after an unrelated write when the inner one returns a store node', () => {
+    const runs = {first: 0, firstPrice: 0};
+    class Model {
+      rows = [{price: 1}];
+      other = 0;
+
+      get first() {
+        runs.first++;
+        return this.rows[0];
+      }
+
+      get firstPrice() {
+        runs.firstPrice++;
+        return this.first.price;
+      }
+    }
+    const store = createClassyStore(new Model());
+    expect(store.firstPrice).toBe(1);
+
+    store.other = 1;
+    expect(store.firstPrice).toBe(1);
+    expect(runs).toEqual({first: 1, firstPrice: 1});
+  });
+
+  it('runs an outer getter again when the inner one it read now throws, also if it gave undefined before', () => {
+    class Model {
+      broken = false;
+
+      get inner(): string | undefined {
+        if (this.broken) throw new Error('inner is broken');
+        return undefined;
+      }
+
+      get outer(): string {
+        try {
+          return this.inner ?? 'none';
+        } catch {
+          return 'caught';
+        }
+      }
+    }
+    const store = createClassyStore(new Model());
+    expect(store.outer).toBe('none');
+
+    store.broken = true;
+
+    expect(store.outer).toBe('caught');
+  });
+
+  it('runs the new body of an own getter that was deleted and defined again', () => {
+    const store = createClassyStore<{x: number; readonly view: string}>({
+      x: 1,
+      get view() {
+        return `old ${this.x}`;
+      },
+    });
+    expect(store.view).toBe('old 1');
+
+    delete (store as {view?: string}).view;
+    Object.defineProperty(store, 'view', {
+      get(this: {x: number}) {
+        return `new ${this.x}`;
+      },
+      configurable: true,
+    });
+
+    expect(store.view).toBe('new 1');
+  });
+
+  it('sees a definition through the store as it sees a write', () => {
+    class Model {
+      a = 1;
+
+      get double() {
+        return this.a * 2;
+      }
+    }
+    const store = createClassyStore(new Model());
+    expect(store.double).toBe(2);
+
+    Object.defineProperty(store, 'a', {value: 5});
+    expect(store.double).toBe(10);
+
+    Object.defineProperty(store, 'a', {
+      get: () => 7,
+      configurable: true,
+    });
+    expect(store.double).toBe(14);
+  });
+
+  it('does not run an outer getter again when a field it read becomes a getter that gives the same value', () => {
+    let runs = 0;
+    const store = createClassyStore<{v: number; readonly outer: number}>({
+      v: 5,
+      get outer() {
+        runs++;
+        return this.v + 1;
+      },
+    });
+    expect(store.outer).toBe(6);
+
+    Object.defineProperty(store, 'v', {get: () => 5, configurable: true});
+
+    expect(store.outer).toBe(6);
+    expect(runs).toBe(1);
+  });
+});

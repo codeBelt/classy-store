@@ -131,103 +131,103 @@ export function identityOf(value: unknown): unknown {
 // ── Dependency tracking for computed getters ──────────────────────────────────
 
 /**
- * Stack of active dependency trackers. Each entry records which properties
- * a getter reads during evaluation. A stack (not a single variable) is needed
- * because getter A can read getter B, which pushes a second tracker.
+ * Getters being evaluated, outermost first. A frame covers the check of the
+ * cached entry as well as the run of the body, so a getter asked for again
+ * before it answered is a cycle either way. `seen` is set only while the body
+ * runs: nothing is recorded while the entry is checked.
  */
 const trackerStack: {
   internal: StoreInternal;
   prop: string | symbol;
   deps: DepEntry[];
+  seen?: Set<string | symbol>;
 }[] = [];
 
-/** Returns the tracker currently recording deps, or `null` if none is active. */
-function activeTracker() {
-  return trackerStack.length > 0 ? trackerStack[trackerStack.length - 1] : null;
+/** Recorded for a property that did not exist: a value like any other. */
+const MISSING = Symbol();
+
+/** The version of the store node a value is, or -1 when it is not one. */
+function versionOf(value: unknown): number {
+  // `WeakMap.get` answers `undefined` for a primitive.
+  return internalsMap.get(value as object)?.version ?? -1;
 }
 
 /**
- * Record a dependency on the active tracker (if any).
- * Called from the GET trap whenever a non-getter, non-method property is read.
+ * Record what a property of the running getter's own node gave, the first
+ * time the run reads it: the value, and the version of the store node the
+ * value is, or -1. A read on another node is not recorded: a child's subtree
+ * is covered by the child's version. Called only while a getter runs.
  */
 function recordDep(
   internal: StoreInternal,
   prop: string | symbol,
   value: unknown,
+  version: number,
 ): void {
-  const tracker = activeTracker();
-  if (!tracker) return;
-
-  // Only record deps for reads on the SAME proxy that owns the getter.
-  // Child-proxy reads don't need explicit tracking because child mutations
-  // bubble up via version numbers on the parent's childInternals.
-  if (tracker.internal !== internal) return;
-
-  const childInternal = internal.childInternals.get(prop);
-  if (childInternal) {
-    tracker.deps.push({
-      kind: 'version',
-      internal: childInternal,
-      version: childInternal.version,
-      parent: internal,
-      prop,
-    });
-  } else {
-    tracker.deps.push({kind: 'value', target: internal.target, prop, value});
-  }
+  const frame = trackerStack[trackerStack.length - 1];
+  if (frame.internal !== internal || !frame.seen || frame.seen.has(prop))
+    return;
+  frame.seen.add(prop);
+  frame.deps.push({prop, value, version});
 }
 
-/**
- * Record a computed getter dependency on the active tracker (if any).
- * Unlike `recordDep`, this creates a `'computed'` dep entry that validates
- * through the computed cache rather than re-executing the raw getter.
- */
-function recordComputedDep(
+/** Record a read of a data property, or of one the node does not have. */
+function recordData(
   internal: StoreInternal,
   prop: string | symbol,
   value: unknown,
+  child: StoreInternal | undefined,
 ): void {
-  const tracker = activeTracker();
-  if (!tracker) return;
-  if (tracker.internal !== internal) return;
+  if (child) recordDep(internal, prop, child.proxy, child.version);
+  else recordDep(internal, prop, readRaw(internal.target, prop, value), -1);
+}
 
-  tracker.deps.push({kind: 'computed', internal, prop, value});
+/** A data property's value, or `MISSING` when the object does not have it. */
+function readRaw(
+  target: object,
+  prop: string | symbol,
+  value: unknown = Reflect.get(target, prop),
+): unknown {
+  return value === undefined && !(prop in target) ? MISSING : value;
 }
 
 /**
- * Check whether all dependencies from a previous computation are still valid.
+ * Read each dependency again, in the order the run first read it, as the
+ * `get` trap would, and compare what it gives and the version of the node it
+ * is. A getter is brought up to date through its own cache; one that throws
+ * counts as changed. The first difference ends the check, so a getter the
+ * last run reached only through it is not run.
  */
-function areDepsValid(deps: DepEntry[]): boolean {
+function areDepsValid(internal: StoreInternal, deps: DepEntry[]): boolean {
   for (const dep of deps) {
-    if (dep.kind === 'version') {
-      // Verify the parent property still references the same child object.
-      // If the property was replaced entirely (e.g., store.items = newArray),
-      // the old child internal is detached and its version never changes.
-      // This check catches that case.
-      if (dep.parent.childInternals.get(dep.prop) !== dep.internal)
+    const holder = accessorHolder(internal, dep.prop);
+    let current: unknown;
+    let version = -1;
+    if (holder) {
+      try {
+        current = evaluateComputed(internal, dep.prop, holder, internal.proxy);
+      } catch {
         return false;
-      if (dep.internal.version !== dep.version) return false;
-    } else if (dep.kind === 'computed') {
-      // Validate through the computed cache — never re-execute the raw getter.
-      const cached = dep.internal.computedCache.get(dep.prop);
-      if (!cached || !areDepsValid(cached.deps)) return false; // no cache, or nested deps changed
-      if (!Object.is(cached.value, dep.value)) return false; // value changed
+      }
+      version = versionOf(current);
     } else {
-      // Check that the property still exists — if it was deleted and
-      // dep.value was `undefined`, Object.is(undefined, undefined) would
-      // incorrectly pass without this guard.
-      if (!Reflect.has(dep.target, dep.prop)) return false;
-      if (!Object.is(Reflect.get(dep.target, dep.prop), dep.value))
-        return false;
+      const child = internal.childInternals.get(dep.prop);
+      if (child) {
+        current = child.proxy;
+        version = child.version;
+      } else {
+        current = readRaw(internal.target, dep.prop);
+      }
     }
+    if (!Object.is(current, dep.value) || version !== dep.version) return false;
   }
   return true;
 }
 
 /**
- * Evaluate a computed getter with memoization.
- * Returns the cached value if dependencies haven't changed.
- * Otherwise re-evaluates with dependency tracking and caches the result.
+ * Evaluate a computed getter with memoization. An entry is returned at once
+ * while its node's version is the one it was last found valid at; otherwise
+ * its dependencies are checked, and the getter runs only if one changed.
  */
 function evaluateComputed(
   internal: StoreInternal,
@@ -236,36 +236,38 @@ function evaluateComputed(
   receiver: object,
 ): unknown {
   const cached = internal.computedCache.get(prop);
-  if (cached && areDepsValid(cached.deps)) {
-    return cached.value;
-  }
+  // Nothing under this node was written since the entry was last found valid.
+  if (cached?.stamp === internal.version) return cached.value;
 
-  // Cycle detection: if this (internal, prop) pair is already being
-  // evaluated higher in the stack, the getter chain is recursive.
-  for (const existing of trackerStack) {
-    if (existing.internal === internal && existing.prop === prop) {
-      throw getterCycleError(
-        trackerStack.indexOf(existing),
-        trackerStack,
-        prop,
-      );
+  // The same getter asked for again before it answered, while it is checked
+  // or while it runs, would recurse for ever.
+  for (let at = 0; at < trackerStack.length; at++) {
+    const frame = trackerStack[at];
+    if (frame.internal === internal && frame.prop === prop) {
+      throw getterCycleError(at, trackerStack, prop);
     }
   }
 
-  // The getter is read from its holder only when it has to run. One that was
-  // removed since, or replaced by a value, leaves the key to be read as data.
-  const getterFn = Object.getOwnPropertyDescriptor(holder, prop)?.get;
-  if (!getterFn) {
-    internal.computedCache.delete(prop);
-    return Reflect.get(internal.target, prop, receiver);
-  }
-
-  // Push a new tracker frame for this getter evaluation.
-  const frame = {internal, prop, deps: [] as DepEntry[]};
+  const frame: (typeof trackerStack)[number] = {internal, prop, deps: []};
   trackerStack.push(frame);
   try {
+    if (cached && areDepsValid(internal, cached.deps)) {
+      cached.stamp = internal.version;
+      return cached.value;
+    }
+    // The getter is read from its holder only when it has to run. One that
+    // was removed since, or replaced by a value, leaves the key to be read as
+    // data.
+    const getterFn = Object.getOwnPropertyDescriptor(holder, prop)?.get;
+    if (!getterFn) {
+      internal.computedCache.delete(prop);
+      return Reflect.get(internal.target, prop, receiver);
+    }
+    frame.seen = new Set();
+    // Taken before the body runs, so a getter that writes is checked again.
+    const stamp = internal.version;
     const value = getterFn.call(receiver);
-    internal.computedCache.set(prop, {value, deps: frame.deps});
+    internal.computedCache.set(prop, {value, deps: frame.deps, stamp});
     return value;
   } finally {
     trackerStack.pop();
@@ -684,9 +686,9 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
       if (holder) {
         // Memoized: evaluate with dependency tracking, return cached if deps unchanged.
         const value = evaluateComputed(internal, prop, holder, receiver);
-        // Record as a computed dependency for any parent getter currently tracking.
-        // Uses 'computed' dep kind so validation goes through the cache, not raw getter.
-        recordComputedDep(internal, prop, value);
+        // Record it for a getter that is running further up.
+        if (trackerStack.length)
+          recordDep(internal, prop, value, versionOf(value));
         return value;
       }
 
@@ -707,7 +709,7 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
           }
         } else if (!Array.isArray(_target)) {
           // A later replacement of the field must reach a getter that calls it.
-          recordDep(internal, prop, value);
+          if (trackerStack.length) recordDep(internal, prop, value, -1);
           // The short path: a method already handed out, while no property can
           // have become read-only through the store or by a freeze since. A
           // freeze of the raw object is told by `isFrozen`, which V8 answers
@@ -736,7 +738,7 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
       // An inherited data property becomes an edge on its first proxy read.
       const child =
         internal.childInternals.get(prop) ?? linkChild(internal, prop, value);
-      recordDep(internal, prop, value);
+      if (trackerStack.length) recordData(internal, prop, value, child);
       return child ? child.proxy : value;
     },
 

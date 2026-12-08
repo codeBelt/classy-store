@@ -252,6 +252,7 @@ so the first column of both tables holds the commit's subject.
 | fix: treat a plain object from another realm as state                                    | `.`   |          4,419 |      4,508 |
 | perf(internal): keep isPlainObject small enough to inline                                | `.`   |          4,421 |      4,510 |
 | fix(snapshot): keep the memo map nested getters fill, and report a snapshot getter cycle | `.`   |          4,491 |      4,581 |
+| fix(core): use one kind of getter dependency, stamped with its node's version            | `.`   |          4,541 |      4,632 |
 
 ## Changes to the tooling
 

@@ -99,8 +99,8 @@ describe('core — findings of the differential test', () => {
   });
 
   describe('getters', () => {
-    // FINDING: a live getter that reads a property which does not exist is recomputed on every read. Expected: one computation until something it reads changes, as on a snapshot, and as when the property exists and holds `undefined`.
-    test('a live getter that reads a missing property is recomputed on every read', () => {
+    // Was a finding: a live getter that read a property which did not exist was recomputed on every read. Decision 10 records the missing property as a value.
+    test('a live getter that reads a missing property is computed once until something it reads changes', () => {
       const runs = mock(() => {});
       class Holder {
         slot?: number = undefined;
@@ -118,9 +118,9 @@ describe('core — findings of the differential test', () => {
 
       delete store.slot;
       const missing = store.view;
-      expect(store.view).not.toBe(missing);
+      expect(store.view).toBe(missing);
       expect(store.view).toEqual({slot: 0});
-      expect(runs).toHaveBeenCalledTimes(4);
+      expect(runs).toHaveBeenCalledTimes(2);
 
       const frozen = snapshot(store);
       expect(frozen.view).toBe(frozen.view);

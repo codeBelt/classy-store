@@ -129,15 +129,14 @@ describe('nested getters, three levels deep, on the live store', () => {
     expect(runs).toEqual({a: 2, b: 2, c: 2});
   });
 
-  // FINDING: read from the top, every level re-runs although the innermost result did not change.
-  it('re-runs every level from the top even when the innermost result is unchanged', () => {
+  it('re-runs only the innermost level, read from the top, when the innermost result is unchanged', () => {
     const {store, runs} = createThresholdChain();
     expect(store.c).toBe('yes!');
 
     store.count = 2;
 
     expect(store.c).toBe('yes!');
-    expect(runs).toEqual({a: 2, b: 2, c: 2});
+    expect(runs).toEqual({a: 2, b: 1, c: 1});
   });
 
   it('skips the outer levels when the innermost getter was re-read first and gave the same result', () => {
@@ -151,7 +150,7 @@ describe('nested getters, three levels deep, on the live store', () => {
     expect(runs).toEqual({a: 2, b: 1, c: 1});
   });
 
-  it('skips the outermost level when the middle getter was re-read first and gave the same result', () => {
+  it('skips the two outer levels when the middle getter was re-read first and the innermost result is unchanged', () => {
     const {store, runs} = createThresholdChain();
     expect(store.c).toBe('yes!');
     store.count = 2;
@@ -159,7 +158,7 @@ describe('nested getters, three levels deep, on the live store', () => {
     expect(store.b).toBe('yes');
     expect(store.c).toBe('yes!');
 
-    expect(runs).toEqual({a: 2, b: 2, c: 1});
+    expect(runs).toEqual({a: 2, b: 1, c: 1});
   });
 
   it('runs a getter that two others read once per change', () => {
@@ -2131,8 +2130,7 @@ describe('a getter that reads a property the store does not have', () => {
     return {store, runs: () => runs};
   }
 
-  // FINDING: a dependency on a missing property never validates, so the getter runs on every read.
-  it('runs on every read while the property is missing', () => {
+  it('runs once while the property stays missing', () => {
     const {store, runs} = createProfile();
 
     expect([store.label, store.label, store.label]).toEqual([
@@ -2141,7 +2139,7 @@ describe('a getter that reads a property the store does not have', () => {
       'Ada',
     ]);
 
-    expect(runs()).toBe(3);
+    expect(runs()).toBe(1);
   });
 
   it('is memoized once the property exists, even with the value undefined', () => {
@@ -2157,7 +2155,7 @@ describe('a getter that reads a property the store does not have', () => {
     expect(runs()).toBe(1);
   });
 
-  it('runs on every read again after the property is deleted', () => {
+  it('runs once again after the property is deleted', () => {
     const {store, runs} = createProfile();
     store.nickname = 'Countess';
     expect([store.label, store.label]).toEqual(['Countess', 'Countess']);
@@ -2166,11 +2164,10 @@ describe('a getter that reads a property the store does not have', () => {
     delete store.nickname;
 
     expect([store.label, store.label]).toEqual(['Ada', 'Ada']);
-    expect(runs()).toBe(3);
+    expect(runs()).toBe(2);
   });
 
-  // FINDING: so a getter that builds an object from a missing property returns a new object on every read.
-  it('returns a new object on every read when it builds one', () => {
+  it('returns the same object on every read when it builds one', () => {
     const store = createClassyStore<{
       name: string;
       nickname?: string;
@@ -2182,9 +2179,11 @@ describe('a getter that reads a property the store does not have', () => {
       },
     });
 
-    expect(store.card).not.toBe(store.card);
+    const first = store.card;
+    expect(store.card).toBe(first);
 
     store.nickname = 'Countess';
+    expect(store.card).not.toBe(first);
     expect(store.card).toBe(store.card);
   });
 

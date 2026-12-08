@@ -358,25 +358,30 @@ When a getter is accessed on the write proxy, `evaluateComputed()` runs the gett
 ```mermaid
 flowchart TD
   GetterAccess["store.filtered accessed"]
+  CheckStamp{"Node's version\nsame as the stamp?"}
   CheckDeps{"Dependencies\nchanged?"}
   ReturnCached["Return cached value"]
+  Restamp["Stamp the entry with\nthe node's version"]
   Recompute["Re-run getter with\ndependency tracking"]
   CacheResult["Cache result + deps"]
 
-  GetterAccess --> CheckDeps
-  CheckDeps -->|No| ReturnCached
+  GetterAccess --> CheckStamp
+  CheckStamp -->|Yes| ReturnCached
+  CheckStamp -->|No| CheckDeps
+  CheckDeps -->|No| Restamp
+  Restamp --> ReturnCached
   CheckDeps -->|Yes| Recompute
   Recompute --> CacheResult
   CacheResult --> ReturnCached
 ```
 
-**Dependency types:**
+**One kind of dependency.** A getter records each property of its own node that it reads, once per run, in the order of the first read: what the property gave, and the version of the store node that value is, or -1 when it is not one. A plain value, a child's proxy, another getter's result and a property that was missing are all recorded this way; a missing property is a value of its own, so a getter that reads an absent field is memoized like any other. A read on another node is not recorded, because a write below a child bumps the child's version.
 
-- **Sub-tree dep** (`kind: 'version'`): the getter read a nested object/array. Validated by comparing `internal.version` — O(1) per dep.
-- **Value dep** (`kind: 'value'`): a primitive or opaque value read. Validation checks property existence and `Object.is(target[prop], recordedValue)`.
-- **Computed dep** (`kind: 'computed'`): a read of another computed getter. Validation checks that getter's cached result and dependencies recursively.
+**The stamp.** Each cached entry keeps the version its node had when the entry was last found valid. A write anywhere below a node bumps the node's version, so a read at the same version returns the cached value without looking at a dependency. The stamp is taken before the body runs, so a getter that writes its own node is checked again at the next read.
 
-**Nested getter support:** when getter A reads getter B, A records a computed dependency on B. B tracks its own reads in a separate frame. Dependency validation follows those cached dependencies without executing a raw getter just to check whether it changed. Recursive evaluation of the same getter is detected and throws.
+**Validation.** At a new version the dependencies are read again, in order, as the `get` trap would read them, and compared by value and by version. The first difference ends the check, so a getter that the last run reached only through it is not run. A dependency on another getter brings that getter up to date through its own cache, which may run its body. An outer getter runs again only when the inner one gives a different value, or the same store node at a new version. Each getter is checked at most once per version, so getters arranged as a diamond cost one check each, not one per path.
+
+**Nested getter support:** a frame on the tracker stack covers the check of a cached entry as well as the run of its body. A getter asked for again while its frame is on the stack is a cycle, and throws `[getter-cycle]`; the other getters keep working. A nested getter that throws during the check counts as changed, so the outer getter runs and meets the error itself.
 
 ### Snapshot Memoization (`snapshot.ts`)
 
@@ -599,16 +604,16 @@ No special handling is needed — three mechanisms in the existing design make i
 
 ## Performance Characteristics
 
-| Operation                    | Complexity                              | Notes                                                                                                                                  |
-| ---------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Data property read           | One table lookup and proxy lookup       | An own key needs no descriptor; an inherited key is answered by the table of its prototype; existing child proxies are reused          |
-| Property write               | Depends on the changed ownership graph  | Includes indexing new subtrees, detaching old ones, and visiting owners                                                                |
-| Notification                 | Visited owners and callback work        | Synchronous listeners run once per direct write and once per method or array call. Snapshot, selector, and render costs are additional |
-| Getter (cache hit)           | Depends on recorded dependencies        | Nested computed dependencies are validated recursively                                                                                 |
-| Getter (cache miss)          | Validation plus getter execution        | A stale entry may require dependency checks before the getter runs                                                                     |
-| Snapshot (cache hit)         | O(1) for an active node                 | A detached subtree can first reconnect child links and compare saved versions                                                          |
-| Snapshot (cache miss)        | Proportional to visited fields/elements | Rebuilds changed containers and scans their entries; unchanged child snapshots are reused                                              |
-| Snapshot getter (same snap)  | O(1)                                    | Per-snapshot cache hit                                                                                                                 |
-| Snapshot getter (cross-snap) | Depends on the dependency chain         | Each direct read is compared with `Object.is`. Reading another getter can validate its dependencies or run its body                    |
-| Selector equality            | O(1) for primitives                     | `Object.is` check                                                                                                                      |
-| Auto-track diff              | Depends on tracked operations           | Nested reads, enumeration, and whole-node comparisons can require more work                                                            |
+| Operation                    | Complexity                                 | Notes                                                                                                                                  |
+| ---------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Data property read           | One table lookup and proxy lookup          | An own key needs no descriptor; an inherited key is answered by the table of its prototype; existing child proxies are reused          |
+| Property write               | Depends on the changed ownership graph     | Includes indexing new subtrees, detaching old ones, and visiting owners                                                                |
+| Notification                 | Visited owners and callback work           | Synchronous listeners run once per direct write and once per method or array call. Snapshot, selector, and render costs are additional |
+| Getter (cache hit)           | O(1) while the node's version is unchanged | After a write below the node, each recorded dependency is read again once; a nested getter is checked once per version                 |
+| Getter (cache miss)          | Validation plus getter execution           | A stale entry may require dependency checks before the getter runs                                                                     |
+| Snapshot (cache hit)         | O(1) for an active node                    | A detached subtree can first reconnect child links and compare saved versions                                                          |
+| Snapshot (cache miss)        | Proportional to visited fields/elements    | Rebuilds changed containers and scans their entries; unchanged child snapshots are reused                                              |
+| Snapshot getter (same snap)  | O(1)                                       | Per-snapshot cache hit                                                                                                                 |
+| Snapshot getter (cross-snap) | Depends on the dependency chain            | Each direct read is compared with `Object.is`. Reading another getter can validate its dependencies or run its body                    |
+| Selector equality            | O(1) for primitives                        | `Object.is` check                                                                                                                      |
+| Auto-track diff              | Depends on tracked operations              | Nested reads, enumeration, and whole-node comparisons can require more work                                                            |
