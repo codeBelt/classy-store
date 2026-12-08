@@ -165,8 +165,10 @@ receives the handle as its third argument, so it can call `clear()`.
 
 A stored record that parses but holds nothing a release could use: an
 envelope that is not an object, a `state` that is not a plain object, a
-`version` that is not a finite number of 0 or more, or an `expiresAt` that is
-neither a number, `null` nor missing. It is an `Error` reported as
+`version` that is not a finite number of 0 or more, an `expiresAt` that is
+neither a number, `null` nor missing, or a record whose restore was rolled
+back: nested too deep for the engine to copy or snapshot, or one whose write
+threw. It is an `Error` reported as
 `'parse'`; the text is the storage key. The store keeps its state, and the
 next save replaces the record.
 

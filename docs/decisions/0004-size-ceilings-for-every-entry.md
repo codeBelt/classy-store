@@ -288,6 +288,7 @@ so the first column of both tables holds the commit's subject.
 | feat(persist): report every stored record persist cannot use, and keep what it could not restore | `./utils`       |          2,949 |      3,008 |
 | feat(persist): let a handle write only after it has read                                         | `./utils`       |          3,002 |      3,063 |
 | feat(persist): validate the options of persist() when it is called                               | `./utils`       |          3,104 |      3,167 |
+| feat(persist): make a restore all or nothing                                                     | `./utils`       |          3,111 |      3,174 |
 
 ## Changes to the tooling
 

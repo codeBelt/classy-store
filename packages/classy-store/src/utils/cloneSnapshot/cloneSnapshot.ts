@@ -4,10 +4,15 @@ import {
 } from '../../storeRuntime';
 import {canProxy} from '../internal/internal';
 
-/** Restore proxyable snapshot data as mutable objects, preserving prototypes. */
+/**
+ * Restore proxyable snapshot data as mutable objects, preserving prototypes.
+ * With `untrusted`, an own `__proto__` key is dropped at every depth: data
+ * read from storage must not carry one back into the store.
+ */
 export function cloneSnapshotValue(
   value: unknown,
   clones: WeakMap<object, object>,
+  untrusted?: boolean,
 ): unknown {
   if (typeof value !== 'object' || value === null) return value;
   // Before the leaf check: a caller may map a value it does not copy, such as
@@ -27,6 +32,7 @@ export function cloneSnapshotValue(
 
   for (const key of Reflect.ownKeys(value)) {
     if (Array.isArray(value) && key === 'length') continue;
+    if (untrusted && key === '__proto__') continue;
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (!descriptor) continue;
     if (!('value' in descriptor)) {
@@ -37,7 +43,7 @@ export function cloneSnapshotValue(
       continue;
     }
     Object.defineProperty(clone, key, {
-      value: cloneSnapshotValue(descriptor.value, clones),
+      value: cloneSnapshotValue(descriptor.value, clones, untrusted),
       enumerable: descriptor.enumerable,
       configurable: true,
       writable: true,

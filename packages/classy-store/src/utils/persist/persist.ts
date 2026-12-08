@@ -1,4 +1,5 @@
 import {
+  batch,
   codedMessage,
   getVersion,
   snapshot,
@@ -342,7 +343,8 @@ export function persist<T extends object>(
     keepRecord = false;
     const envelope = JSON.parse(raw) as PersistEnvelope;
     // A record that is not a record holds nothing a release could use.
-    const invalid = () => {
+    const invalid = (): never => {
+      keepRecord = false;
       throw new Error(codedMessage('persist-invalid', name));
     };
     if (!isPlainObject(envelope) || !isPlainObject(envelope.state)) invalid();
@@ -395,50 +397,50 @@ export function persist<T extends object>(
             ),
           )
         : state;
-    const pending = new Set(
-      propKeys.filter((key) => Object.hasOwn(merged, key)),
+    // A field edited since the baseline keeps its edit. Snapshot identity
+    // catches nested edits as well as top-level replacements, and edits made
+    // by `migrate`, a transform or `merge`.
+    const live = snapshot(proxyStore) as Record<string, unknown>;
+    const keys = propKeys.filter(
+      (key) =>
+        Object.hasOwn(merged, key) &&
+        Object.hasOwn(live, key) === Object.hasOwn(baseline, key) &&
+        Object.is(live[key], baseline[key]),
     );
-    const clones = new WeakMap<object, object>();
-    let expectedVersion = startVersion;
-
-    // A subscriber can edit or delete a different field before its turn.
-    // Snapshot identity catches nested edits as well as top-level replacements.
-    function discardEditedFields() {
-      const live = snapshot(proxyStore) as Record<string, unknown>;
-      for (const key of pending) {
-        if (
-          Object.hasOwn(live, key) !== Object.hasOwn(baseline, key) ||
-          !Object.is(live[key], baseline[key])
-        )
-          pending.delete(key);
-      }
-    }
-
+    // Every value is copied before any is written, without a nested
+    // `__proto__` key: a value too deep to copy leaves the store untouched.
+    let values: unknown[] = [];
     try {
-      // The cached snapshot keeps its identity until something changes, so
-      // this also covers edits made by `migrate`, a transform or `merge`.
-      if (snapshot(proxyStore) !== baseline) discardEditedFields();
-      for (const key of pending) {
-        pending.delete(key);
-        const before = getVersion(proxyStore);
-        (proxyStore as Record<string, unknown>)[key] = cloneSnapshotValue(
-          merged[key],
-          clones,
-        );
-        const after = getVersion(proxyStore);
-        if (after === before) continue;
-        expectedVersion++;
-        // Applying another stored field after clear() is still part of this
-        // restore. A later subscriber/user edit has its own revision.
-        if (clearedVersion === before && after === before + 1)
-          clearedVersion = after;
-        // A direct data-field assignment adds one revision. Any additional
-        // revision came from user code and must survive the rest of this pass.
-        if (after > before + 1 && pending.size) discardEditedFields();
-      }
-    } finally {
-      skipAutoSaveVersion = expectedVersion;
+      const clones = new WeakMap<object, object>();
+      values = keys.map((key) => cloneSnapshotValue(merged[key], clones, true));
+    } catch {
+      invalid();
     }
+    const target = proxyStore as Record<string, unknown>;
+    const before = getVersion(proxyStore);
+    let written = 0;
+    // One transaction: a synchronous subscriber hears the restore once.
+    batch(() => {
+      try {
+        for (; written < keys.length; written++)
+          target[keys[written]] = values[written];
+        // A record the store holds and cannot snapshot would break every
+        // read and every save, so it is checked here, inside the restore.
+        snapshot(proxyStore);
+        // The restore's own writes are not saved again; an edit made by
+        // `migrate`, a transform or `merge` is.
+        skipAutoSaveVersion = getVersion(proxyStore) - before + startVersion;
+      } catch {
+        // No release can restore this record: put the fields back.
+        for (const key of keys.slice(0, written)) {
+          if (Object.hasOwn(live, key))
+            target[key] = cloneSnapshotValue(live[key], new WeakMap());
+          else delete target[key];
+        }
+        skipAutoSaveVersion = getVersion(proxyStore);
+        invalid();
+      }
+    });
     return false;
   }
 

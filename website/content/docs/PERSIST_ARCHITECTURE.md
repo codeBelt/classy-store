@@ -71,23 +71,27 @@ tsdown.config.ts                # 'src/utils/index.ts' in entry array
 
 Each `persist()` call creates a closure with the following internal state:
 
-| Variable              | Type                                    | Purpose                                                                           |
-| --------------------- | --------------------------------------- | --------------------------------------------------------------------------------- |
-| `disposed`            | `boolean`                               | Guards against writes after `dispose()`                                           |
-| `debounceTimer`       | `ReturnType<typeof setTimeout> \| null` | Active debounce timer (cancelled on save/clear/dispose or accepted hydration)     |
-| `storageQueue`        | `Promise<void> \| undefined`            | Orders this handle's writes/removals and lets reads wait for prior operations     |
-| `hydrationRequest`    | `number`                                | Rejects read results superseded by newer requests or storage events               |
-| `reading`             | `number`                                | Reads in flight; background saves wait while it is above zero                     |
-| `saveAfterRead`       | `boolean`                               | A local edit asked to be saved during a read; written once the read settles       |
-| `skipAutoSaveVersion` | `number \| undefined`                   | Skips a restored or already scheduled revision                                    |
-| `clearedVersion`      | `number \| undefined`                   | Suppresses writes through the last clear, including remaining restore assignments |
-| `hydratedFlag`        | `boolean`                               | Synchronous hydration status                                                      |
-| `expiredFlag`         | `boolean`                               | Set to `true` when hydration encounters expired data                              |
-| `lastError`           | `PersistStatus['lastError']`            | Latest reported failure; cleared after a successful operation                     |
-| `resolveHydrated`     | `() => void`                            | Resolves the `hydrated` promise                                                   |
-| `resolvedProps`       | `Array<{key, transform?}>`              | Normalized property list with optional transforms                                 |
-| `transformMap`        | `Map<string, PropertyTransform>`        | Fast lookup from key to transform                                                 |
-| `propKeys`            | `string[]`                              | Flat list of property keys to persist                                             |
+| Variable              | Type                                    | Purpose                                                                       |
+| --------------------- | --------------------------------------- | ----------------------------------------------------------------------------- |
+| `disposed`            | `boolean`                               | Guards against writes after `dispose()`                                       |
+| `debounceTimer`       | `ReturnType<typeof setTimeout> \| null` | Active debounce timer (cancelled on save/clear/dispose or accepted hydration) |
+| `storageQueue`        | `Promise<void> \| undefined`            | Orders this handle's writes/removals and lets reads wait for prior operations |
+| `hydrationRequest`    | `number`                                | Rejects read results superseded by newer requests or storage events           |
+| `reading`             | `number`                                | Reads in flight; background saves wait while it is above zero                 |
+| `saveAfterRead`       | `boolean`                               | A local edit asked to be saved during a read; written once the read settles   |
+| `skipAutoSaveVersion` | `number \| undefined`                   | Skips a restored or already scheduled revision                                |
+| `clearedVersion`      | `number \| undefined`                   | Suppresses a write of the revision that was current at the last clear         |
+| `hasRead`             | `boolean`                               | A read has settled, or `clear()` ran: until then nothing is saved             |
+| `blocked`             | `[unknown] \| null`                     | The report of a record this handle must not write over                        |
+| `keepRecord`          | `boolean`                               | Set by a read once the record holds data, so a later failure blocks           |
+| `baseline`            | `Record<string, unknown> \| undefined`  | The state a read restores over; the first read's until a read has settled     |
+| `hydratedFlag`        | `boolean`                               | Synchronous hydration status                                                  |
+| `expiredFlag`         | `boolean`                               | Set to `true` when hydration encounters expired data                          |
+| `lastError`           | `PersistStatus['lastError']`            | Latest reported failure; cleared after a successful operation                 |
+| `resolveHydrated`     | `() => void`                            | Resolves the `hydrated` promise                                               |
+| `resolvedProps`       | `Array<{key, transform?}>`              | Normalized property list with optional transforms                             |
+| `transformMap`        | `Map<string, PropertyTransform>`        | Fast lookup from key to transform                                             |
+| `propKeys`            | `string[]`                              | Flat list of property keys to persist                                         |
 
 Bookkeeping is per handle. Two handles reading different keys into one store still check the same store version. Applying either read can invalidate the other, and the discarded read's handle can save its defaults over stored data. Attach and hydrate those handles one at a time during initialization. Separate handles writing the same storage key also need application-level coordination.
 
@@ -172,30 +176,40 @@ saves are deferred (`saveAfterRead`), so an edit cannot replace the stored recor
 with defaults before the read restores it. When the last read settles, one save
 writes the merged state. `save()` and `clear()` cancel that deferred save.
 
-A restore records the revision attributable to its direct field assignments.
-The batched save skips that revision. Additional writes by synchronous or
-batched subscribers advance the revision and are saved. If a synchronous subscriber edits a pending top-level field, a snapshot comparison detects changes to its presence or value, including nested edits. The restore skips that field and continues applying the others.
+A restore copies every value first, then writes them in one transaction
+(`batch()`), and takes a snapshot inside it to check that the result can be
+snapshotted. If a copy, a write or that snapshot throws, the written fields
+are put back and the record is reported as `persist-invalid`: it has nothing
+to keep. Synchronous subscribers hear the restore once, after the whole record
+is in. The restore records the revision of its own writes, and the batched
+save skips it; writes made by subscribers afterwards advance the revision and
+are saved.
 
 ```
 1. JSON.parse(raw) → envelope
-2. Check that envelope and envelope.state are non-null objects
-   if invalid → return silently (corrupted data)
-3. if envelope.expiresAt exists AND Date.now() >= expiresAt:
+2. Check that envelope and envelope.state are plain objects, and that
+   expiresAt is a number, null or missing
+   if invalid → throw persist-invalid (nothing to keep)
+3. if expiresAt is a number AND Date.now() >= expiresAt:
      set expiredFlag = true
      if clearOnExpire → storage.removeItem(name)
      return (skip hydration)
-4. if the stored version (0 when absent) !== options.version:
-     if no migrate → return without applying (stored data from another version is ignored)
-     state = migrate(state, storedVersion)
+4. the stored version (0 when absent) must be a finite number >= 0, else persist-invalid
+   from here on a failure keeps the record and stops this handle writing
+   if it is above options.version → throw persist-newer
+   if it is below options.version:
+     if no migrate → return without applying (an old format is dropped)
+     state = migrate(state, storedVersion); a thenable or a non-plain result → persist-not-plain
 5. for each stored state key:
      if transform exists → state[key] = transform.deserialize(state[key])
 6. For a custom merge, build currentState from the store's current snapshot (only propKeys)
 7. Apply merge strategy:
      'shallow': apply the stored fields only
-     custom function: merge(persistedState, currentState)
-8. for each key in propKeys:
-     if key is present in mergedState and unchanged since the baseline → proxy[key] = cloneSnapshotValue(mergedState[key])
-     (goes through SET trap → reactivity → batched notification)
+     custom function: merge(persistedState, currentState); a non-plain result → persist-not-plain
+8. keys = propKeys present in mergedState and unchanged since the baseline
+   copy every value first (cloneSnapshotValue, dropping a nested __proto__)
+   in one batch(): proxy[key] = copy for each key, then snapshot(proxy)
+   on a throw: put the written fields back → persist-invalid
 9. Initial/manual read completion marks hydratedFlag and resolves hydrated.
    Storage-event application alone does not mark hydration settled.
 ```
