@@ -14,6 +14,12 @@ import {useClassyStore} from '@codebelt/classy-store/solid';
 const state = useClassyStore(store); // () => Snapshot<typeof store>
 ```
 
+The object you pass to `createClassyStore()` is the store's state, not a copy
+of it: Solid's own `createStore()` leaves the object it is given untouched, but
+a write through the store changes that object. Keep the proxy that
+`createClassyStore()` returns, and read and write through it; a write made to
+the object you passed in reaches no subscriber.
+
 Install the runtime packages for a browser application:
 
 ```sh
@@ -108,8 +114,11 @@ read `item().label` in JSX so its content updates too.
 ## Timing
 
 The adapter forwards each store mutation to its internal Solid signal
-synchronously. Solid 2 then schedules its normal reactive updates, coalescing
-consecutive writes. The adapter never calls `flush()` itself.
+synchronously, and the accessor takes the snapshot at its next read. Solid 2
+then schedules its normal reactive updates, coalescing consecutive writes. The
+adapter never calls `flush()` itself. A loop of direct writes outside a store
+method still takes one snapshot at the next read; wrap it in `batch()` to tell
+Solid once.
 
 Use Solid's `flush()` after an action when imperative code needs updated
 computed values or DOM immediately. Ordinary event handlers can let Solid apply
@@ -127,7 +136,8 @@ Call `useClassyStore()` during component setup or inside a live `createRoot()`.
 Calls without an owner, or with an already-disposed owner, throw before a
 subscription is created. Unmounting the component or disposing its owner removes
 the subscription. Nested roots follow Solid 2's parent-owned lifetime; independent
-roots clean up independently.
+roots clean up independently. An accessor read after its owner was disposed
+returns the last value it was told of.
 
 For manual ownership, retain and call the root's disposer:
 

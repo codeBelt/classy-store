@@ -257,11 +257,15 @@ notification. When the scope stops, a ref that was told of a write takes its
 snapshot then, and keeps it. Inside a server render it subscribes to nothing and reads the
 store at every read, so no listener outlives the request.
 
-The Solid 2 adapter forwards synchronous notifications into an internal signal
-with `ownedWrite: true`, allowing external store notifications while an owner is
-active. Solid schedules its own reactive work; the adapter never calls `flush()`.
-A live owner is required before subscribing. Owner cleanup marks delivery inactive
-before removing the listener, and callbacks also check disposal during notification.
+The Solid 2 adapter forwards synchronous notifications into an internal version
+signal with `ownedWrite: true`, allowing external store notifications while an
+owner is active. The accessor reads that version and takes the snapshot when the
+version it sees has moved, so a loop of direct writes takes one snapshot. Solid
+schedules its own reactive work; the adapter never calls `flush()`. A live owner
+is required before subscribing. Owner cleanup takes the snapshot of the last
+notification delivered and marks delivery inactive before removing the
+listener; from then on the accessor returns that snapshot. Callbacks also check
+disposal during notification.
 The adapter supports Solid `^2.0.0`; see the [Solid guide](./SOLID.md).
 
 The Angular adapter also uses synchronous notifications. Its listener bumps a

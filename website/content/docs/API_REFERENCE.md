@@ -66,8 +66,8 @@ Read the [Svelte guide](./SVELTE.md) or [Vue guide](./VUE.md) for input handling
 
 Solid's `useClassyStore(store)` supports Solid 2 (`solid-js@^2.0.0`). It requires a
 live component or `createRoot()` owner and disposes its subscription with that
-owner. Store notifications reach its signal synchronously; Solid 2 retains its
-native batching. Call Solid's `flush()` when imperative code needs current
+owner. Store notifications reach its signal synchronously, and the accessor
+takes the snapshot at its next read; Solid 2 retains its native batching. Call Solid's `flush()` when imperative code needs current
 computed values or DOM. The adapter does not call it automatically, and ordinary
 core subscriptions stay batched. See the [Solid 2 guide](./SOLID.md) for setup,
 inputs, keyed lists, and ownership.
