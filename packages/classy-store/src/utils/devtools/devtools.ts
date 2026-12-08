@@ -149,8 +149,9 @@ export function devtools<T extends object>(
     proto && proto !== Object.prototype;
     proto = Object.getPrototypeOf(proto)
   ) {
-    for (const key of Object.getOwnPropertyNames(proto)) {
-      if (Object.getOwnPropertyDescriptor(proto, key)?.get) getters.push(key);
+    const descriptors = Object.getOwnPropertyDescriptors(proto);
+    for (const key of Object.getOwnPropertyNames(descriptors)) {
+      if (descriptors[key].get) getters.push(key);
     }
   }
 

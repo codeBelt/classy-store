@@ -112,7 +112,8 @@ export function withHistory<T extends object>(
 
   // Subscribe to store mutations
   const unsubscribeFromStore = subscribe(proxyStore, () => {
-    if (paused || disposed) return;
+    // dispose() unsubscribes, so a disposed handle hears nothing.
+    if (paused) return;
     // undo() may already have recorded this revision ahead of the notification.
     if (getVersion(proxyStore) === recordedVersion) return;
     record();

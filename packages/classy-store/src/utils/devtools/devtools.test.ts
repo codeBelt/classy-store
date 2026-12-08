@@ -1,6 +1,7 @@
 import {afterEach, describe, expect, it, mock, spyOn} from 'bun:test';
 import {
   createClassyStore,
+  getInternal,
   installedMethodHook,
   subscribe,
 } from '../../core/core';
@@ -88,6 +89,35 @@ describe('devtools', () => {
     // Should not throw and return an inert handle
     expect(typeof handle.dispose).toBe('function');
     handle.dispose(); // noop
+  });
+
+  it('returns a noop where there is no window, even when enabled', () => {
+    setExtension(createMockExtension(createMockConnection()));
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+    Reflect.deleteProperty(globalThis, 'window');
+    let handle: DevtoolsHandle | undefined;
+    try {
+      expect(typeof window).toBe('undefined');
+      handle = connect(createClassyStore({count: 0}), {enabled: true});
+    } finally {
+      if (descriptor) Object.defineProperty(globalThis, 'window', descriptor);
+    }
+    expect(installedMethodHook()).toBeUndefined();
+    handle.dispose();
+  });
+
+  it('dispose releases its store subscription', () => {
+    setExtension(createMockExtension(createMockConnection()));
+    const store = createClassyStore({count: 0});
+    const listeners = () =>
+      getInternal(store).syncListeners.size +
+      getInternal(store).batchedListeners.size;
+    const handle = connect(store);
+    expect(listeners()).toBe(1);
+
+    handle.dispose();
+
+    expect(listeners()).toBe(0);
   });
 
   it('returns a noop when enabled is false', () => {
@@ -951,6 +981,7 @@ describe('devtools: time travel', () => {
     const sent = fakeExtension();
     const store = createClassyStore({count: 5});
     connect(store);
+    const logged = spyOn(console, 'error');
     const seen = mock(() => {});
     subscribe(store, seen, {sync: true});
 
@@ -969,6 +1000,9 @@ describe('devtools: time travel', () => {
     sent[0].listener?.({type: 'DISPATCH'});
     expect(store.count).toBe(5);
     expect(seen).not.toHaveBeenCalled();
+    // Not even a restore that fails: nothing is logged.
+    expect(logged).not.toHaveBeenCalled();
+    logged.mockRestore();
   });
 
   it('logs a restore that throws with console.error, and sends nothing', () => {
@@ -1454,6 +1488,45 @@ describe('devtools: a jump restores a nested object in place', () => {
     expect(store.count).toBe(0);
     expect(snapshot(store).describe).toBe(first);
     expect(store.bump).toBe(bump);
+  });
+
+  it('a jump by JSON on a root with a read-only field that differs writes nothing, and logs restore-locked', () => {
+    const sent = fakeExtension();
+    const store = createClassyStore({count: 0, x: 1});
+    Object.defineProperty(store, 'x', {writable: false});
+    connect(store);
+    const logged = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      dispatch(
+        sent[0],
+        {type: 'JUMP_TO_STATE', actionId: 40},
+        {count: 3, x: 2},
+      );
+      expect(logged).toHaveBeenCalledTimes(1);
+    } finally {
+      logged.mockRestore();
+    }
+    expect({...store}).toEqual({count: 0, x: 1});
+  });
+
+  it('a jump by JSON does not count a read-only function field it does not write', () => {
+    const sent = fakeExtension();
+    const store = createClassyStore({count: 0, bump: () => {}});
+    Object.defineProperty(store, 'bump', {writable: false});
+    connect(store);
+    const logged = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      dispatch(
+        sent[0],
+        {type: 'JUMP_TO_STATE', actionId: 40},
+        {count: 3, bump: 5},
+      );
+      expect(logged).not.toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
+    }
+    expect(store.count).toBe(3);
+    expect(typeof store.bump).toBe('function');
   });
 
   it('a jump by id puts back each row as the store that was made', () => {

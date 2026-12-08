@@ -18,12 +18,13 @@ export function cloneSnapshotValue(
   clones: WeakMap<object, object>,
   untrusted?: boolean,
 ): unknown {
-  if (typeof value !== 'object' || value === null) return value;
   // Before the leaf check: a caller may map a value it does not copy, such as
   // the root of a class store that holds itself, to the object to put back.
-  const cached = clones.get(value);
+  // `WeakMap.get` answers `undefined` for a value that is not an object.
+  const cached = clones.get(value as object);
   if (cached) return cached;
-  // Match snapshot leaf semantics: opaque values and functions pass through.
+  // Match snapshot leaf semantics: primitives, opaque values and functions
+  // pass through.
   if (!canProxy(value)) return value;
 
   const clone: object = Array.isArray(value)
@@ -37,8 +38,12 @@ export function cloneSnapshotValue(
   for (const key of Reflect.ownKeys(value)) {
     if (Array.isArray(value) && key === 'length') continue;
     if (untrusted && key === '__proto__') continue;
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    if (!descriptor) continue;
+    // An own key of a snapshot, or of data parsed from storage, always has a
+    // descriptor.
+    const descriptor = Object.getOwnPropertyDescriptor(
+      value,
+      key,
+    ) as PropertyDescriptor;
     if (!('value' in descriptor)) {
       Object.defineProperty(clone, key, {
         ...(originalSnapshotAccessor(descriptor.get) ?? descriptor),
@@ -88,7 +93,8 @@ function canRestoreInPlace(
 ): boolean {
   const refuses = (key: string | number, write: boolean): boolean => {
     const descriptor = Object.getOwnPropertyDescriptor(live, key);
-    if (!descriptor) return write && !Object.isExtensible(live);
+    // Only a key the object has is ever deleted, so a missing key is a write.
+    if (!descriptor) return !Object.isExtensible(live);
     return write ? descriptor.writable === false : !descriptor.configurable;
   };
   if (Array.isArray(state)) {
@@ -186,9 +192,9 @@ function restoreInto(
 
 /**
  * Make the data fields of `store` match `state`, in one transaction, without
- * calling an accessor or touching a method of the prototype. Undo, redo and a DevTools jump
- * share it (decisions 27 and 30). It goes down while both sides are
- * containers and writes only what differs: a data field missing from `state`
+ * calling an accessor or touching a method of the prototype. Undo, redo and
+ * a DevTools jump share it (decisions 27 and 30). It goes down while both
+ * sides are containers and writes only what differs: a data field missing from `state`
  * is deleted, a branch that still holds the same snapshot is left alone, and
  * the snapshot of an object that is still live puts that object back,
  * restored in place. A field that holds the recorded root is restored as the

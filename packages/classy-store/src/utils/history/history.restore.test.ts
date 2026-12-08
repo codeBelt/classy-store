@@ -153,6 +153,44 @@ describe('withHistory() — restoring state', () => {
     expect(store.big.list).toEqual([1, 2, 3, 4, 5]);
   });
 
+  it('undo leaves a frozen value that the entry did not change as it is', async () => {
+    const profile = Object.freeze({name: 'Ada'});
+    const store = createClassyStore({profile, count: 0});
+    const history = withHistory(store);
+    store.count = 1;
+    await flush();
+
+    history.undo();
+
+    expect(store.count).toBe(0);
+    expect(store.profile).toBe(profile);
+    history.dispose();
+  });
+
+  it('undo calls no setter of an own accessor whose value differs', async () => {
+    const calls: unknown[] = [];
+    // The accessor comes first, so it differs when the restore reaches it.
+    const store = createClassyStore({
+      get level(): number {
+        return this.n;
+      },
+      set level(value: number) {
+        calls.push(value);
+      },
+      n: 1,
+    });
+    const history = withHistory(store);
+    store.n = 2;
+    await flush();
+
+    history.undo();
+
+    expect(store.n).toBe(1);
+    expect(store.level).toBe(1);
+    expect(calls).toEqual([]);
+    history.dispose();
+  });
+
   it('undo and redo restore the content of a frozen value', async () => {
     const store = createClassyStore<{profile: {name: string}}>({
       profile: Object.freeze({name: 'Ada'}),
@@ -716,6 +754,56 @@ const locks: [
     (store) => [...(store.config as unknown as number[])],
     [1, 2],
     false,
+  ],
+  [
+    'not extensible, the undo adds back a key whose value was undefined',
+    () => ({
+      title: 'a',
+      config: {x: 1, y: undefined} as Record<string, unknown>,
+    }),
+    (store) => {
+      delete store.config.y;
+    },
+    (store) => Object.preventExtensions(store.config),
+    (store) => 'y' in store.config,
+    true,
+    false,
+  ],
+  [
+    'an array with a read-only element the entry did not change',
+    () => ({title: 'a', config: [1, 2] as unknown as Record<string, unknown>}),
+    (store) => {
+      store.config[1] = 9;
+    },
+    (store) => Object.defineProperty(store.config, '0', {writable: false}),
+    (store) => [...(store.config as unknown as number[])],
+    [1, 2],
+    true,
+  ],
+  [
+    'an array that is not extensible, the undo adds back an undefined element',
+    () => ({
+      title: 'a',
+      config: [1, undefined] as unknown as Record<string, unknown>,
+    }),
+    (store) => {
+      (store.config as unknown as number[]).pop();
+    },
+    (store) => Object.preventExtensions(store.config),
+    (store) => (store.config as unknown as unknown[]).length,
+    2,
+    false,
+  ],
+  [
+    'an array that is not extensible, the undo removes an element',
+    () => ({title: 'a', config: [1, 2] as unknown as Record<string, unknown>}),
+    (store) => {
+      (store.config as unknown as number[]).push(3);
+    },
+    (store) => Object.preventExtensions(store.config),
+    (store) => [...(store.config as unknown as number[])],
+    [1, 2],
+    true,
   ],
   [
     'an array whose length is read-only, the undo changes no length',

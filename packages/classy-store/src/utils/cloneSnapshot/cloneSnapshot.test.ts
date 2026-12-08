@@ -40,6 +40,16 @@ describe('cloneSnapshotValue', () => {
     expect(shared.count).toBe(1);
   });
 
+  it('copies a field named length of a plain object, and passes primitives through', () => {
+    const source = Object.freeze({length: 3, name: 'list'});
+
+    const clone = cloneSnapshotValue(source, new WeakMap());
+
+    expect(clone).toEqual({length: 3, name: 'list'});
+    expect(cloneSnapshotValue(5, new WeakMap())).toBe(5);
+    expect(cloneSnapshotValue(null, new WeakMap())).toBeNull();
+  });
+
   it('retains cycles without linking the copy back to the source', () => {
     const source: {count: number; self?: unknown} = {count: 1};
     source.self = source;
@@ -197,5 +207,20 @@ describe('cloneSnapshotValue', () => {
 
     expect(cloneSnapshotValue(source, clones)).toBe(stand);
     expect(cloneSnapshotValue(source, new WeakMap())).toBe(source);
+  });
+
+  it('keeps an own `__proto__` key of a snapshot, and drops it only from untrusted data', () => {
+    const store = createClassyStore({
+      data: JSON.parse('{"__proto__": {"x": 1}, "a": 1}') as object,
+    });
+    const snap = snapshot(store).data;
+    expect(Object.hasOwn(snap, '__proto__')).toBe(true);
+
+    const kept = cloneSnapshotValue(snap, new WeakMap()) as object;
+    const dropped = cloneSnapshotValue(snap, new WeakMap(), true) as object;
+
+    expect(Object.hasOwn(kept, '__proto__')).toBe(true);
+    expect(Object.hasOwn(dropped, '__proto__')).toBe(false);
+    expect(dropped).toEqual({a: 1});
   });
 });

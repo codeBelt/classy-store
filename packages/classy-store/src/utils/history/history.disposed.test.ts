@@ -93,3 +93,17 @@ describe('withHistory() — while dispose() is being published', () => {
     expect(history.getSnapshot().isDisposed).toBe(true);
   });
 });
+
+describe('withHistory() — an edit in the same tick as dispose()', () => {
+  it('is not recorded when its notification would arrive', async () => {
+    const store = createClassyStore({count: 0});
+    const history = withHistory(store);
+    store.count = 1;
+
+    history.dispose();
+    await flush();
+
+    expect(history.canUndo).toBe(false);
+    expect(history.canRedo).toBe(false);
+  });
+});
