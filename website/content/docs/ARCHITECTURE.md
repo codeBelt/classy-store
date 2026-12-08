@@ -274,7 +274,8 @@ Angular `computed` runs is not refused, and the readonly signal it returns is a
 `computed` that takes the snapshot when it is read. Angular schedules its own
 effects and rendering, including zoneless `OnPush` views. The `DestroyRef` of
 the injection context, or of the `injector` option, owns the subscription; an
-inactive/destroyed guard ignores callbacks during teardown.
+destroyed guard ignores a write that an earlier destroy callback makes, and the
+core calls no listener removed during a notification.
 It supports stable Angular 22 releases (`^22.0.0`); see the [Angular guide](./ANGULAR.md).
 
 ### Version Propagation

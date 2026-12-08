@@ -55,12 +55,12 @@ export function injectClassyStore<T extends object>(
     return value;
   };
   const version = signal(0);
-  let active = true;
   const unsubscribe = subscribe(
     proxyStore,
     () => {
-      // A notification may already be copied when another listener destroys us.
-      if (active && !destroyRef.destroyed) {
+      // An earlier destroy callback may write while this listener is still
+      // subscribed; the core calls no listener removed during a notification.
+      if (!destroyRef.destroyed) {
         stale = true;
         // A store write made while a computed runs must not throw here.
         untracked(() => version.update((count) => count + 1));
@@ -72,7 +72,6 @@ export function injectClassyStore<T extends object>(
   destroyRef.onDestroy(() => {
     // Keep the last delivered value for a read after destroy.
     read();
-    active = false;
     unsubscribe();
   });
 

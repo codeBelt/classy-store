@@ -45,22 +45,18 @@ export function useClassyStore<T extends object>(
 
   return customRef((track, trigger) => {
     if (!server) {
-      let active = true;
       const unsubscribe = subscribe(
         proxyStore,
         () => {
-          // A prior subscriber may stop this scope during the same notification.
-          if (active) {
-            stale = true;
-            trigger();
-          }
+          stale = true;
+          trigger();
         },
         {sync: true},
       );
       onScopeDispose(() => {
         // Keep the last delivered value for a read after the scope stopped.
+        // The core calls no listener removed during the same notification.
         read();
-        active = false;
         unsubscribe();
       });
     }
