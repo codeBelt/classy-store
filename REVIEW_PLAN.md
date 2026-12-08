@@ -287,27 +287,32 @@ commit. Its working results are in `review/stage-4/`.
   unexplained. Four survivors on older code of `snapshot.ts` (a check that
   spares a lookup per primitive element) got "Performance only" entries:
   `snapshot.ts` had not been in a mutation run since checkpoint 2.
-- **Stopped for the night on 2026-12-07, at the owner's request.** The
-  branch `release/1.0` is clean and pushed. No helper or background job is
-  running.
-- T-19 (one kind of getter dependency) is built but not landed: the helper
-  paused it in the commit `3e07d5e` on the local branch `stage4/t19`
-  (subject "wip(core): T-19, ..."). By its report the code, the tests, the
-  docs and the mutation run on `core.ts` and `ownership.ts` are done (none
-  unexplained), and the main entry is 4,556 bytes (+65: the stamp with the
-  missing value +48, the one kind +17). Not done: the timings, a last run of
-  every check, and the review. Nothing of it is on `release/1.0`.
+- Stopped for the night on 2026-12-07 at the owner's request, and resumed
+  on 2026-12-08 when the owner said "resume".
+- T-19 at `d47b3b0`: one kind of getter dependency, `{prop, value,
+  version}`, with a stamp per cache entry. The helper's work (`3e07d5e`)
+  was kept after review; the review added the stamp to the flowchart in
+  `ARCHITECTURE.md`, the changeset line, and a test that kills the mutant
+  `versionOf` -1 -> +1, which the helper had filed as the same behaviour
+  (an outer getter would run again when a field it read becomes a getter
+  that gives the same value). A write made straight to the raw object is
+  not seen at the same version; spec item 20 and the unspecified list
+  already say so. Four alternating rounds against `fe3a68b`: a cached
+  getter read 25% faster on Bun and 27% on Node, a recompute 11% and 9%
+  slower (the `seen` Set; decision 10 accepted 6 to 9%), the 1,000-row
+  recompute the same on Bun and up to 3.4% on Node, field reads and writes
+  the same. A variant that checks the node before `recordData` builds its
+  arguments was timed and not kept (Node -2%, Bun +3.6% on the rows). The
+  main entry is 4,541 bytes (+50, against an estimate of about 100),
+  budget 4,632. Mutation: none unexplained on `core.ts` or `ownership.ts`.
+- T-20 to T-23 are being built by a helper on the branch `stage4/t20-t23`
+  from `d47b3b0`, with its prompt beside the brief's notes: the stamp check
+  stays first in `evaluateComputed`, nothing new runs on the `get` trap
+  unless a getter runs, and a read-path timing after T-22. T-24 follows,
+  then checkpoint 4.
 
-**Next, in the morning:** review `3e07d5e` against decision 10 and T-19.
-Check out `refs/heads/stage4/t19` in a worktree of its own: the scratch
-worktree it was built in may be gone after a restart. Build `27d4f6e`
-beside it, then time both in at least three alternating rounds on Bun and
-Node (`--only
-getter.cached,getter.recompute,getter.rows.recompute,store.read,store.write`).
-Then run `bun run benchmark:core --check` and
-`bun run benchmark:core:node --check` on T-19, every check and the mutation
-run on `core.ts` and `ownership.ts`. Bring it in as one commit with its
-budget line (decision 4), then T-20 to T-23.
+**Next:** review the helper's four commits against decision 10, time and
+check each, and bring them in one per task; then T-24 and checkpoint 4.
 
 The throwaway worktrees of the step 7 fixers are in the scratchpad, on the
 branches `step7/fix-spec`, `step7/fix-records` and `step7/fix-tasks`, which
