@@ -35,8 +35,8 @@ Each budget gets a **ceiling**, set here once for the whole set of changes.
 | `./vue` adds          |        280 |               300 |      369 |     400 | The read-time ref, the server path, the setter that throws       |
 | `./angular` adds      |        271 |               300 |      381 |     425 | The read-time signal, `untracked()`, the injector, its own check |
 | `./solid` adds        |        312 |               335 |      346 |     375 | The read-time accessor                                           |
-| `./svelte` adds       |        182 |               200 |      182 |     200 | Nothing                                                          |
-| `./react/server` adds |        153 |               175 |      153 |     175 | Nothing                                                          |
+| `./svelte` adds       |        182 |               200 |      182 |     225 | Nothing of its own; the main entry, below                        |
+| `./react/server` adds |        153 |               175 |      153 |     200 | Nothing of its own; the main entry, below                        |
 
 All figures are gzipped bytes. An entry other than the main one is measured
 together with the main entry and held to what it adds.
@@ -47,6 +47,22 @@ next 25 bytes. The allowances: 80 bytes on the main entry, because two built
 combinations came out above the sum of their parts; 30 on `./utils` for
 three parts of records 0021 and 0024 that no prototype holds; 20 on `./vue`
 for the setter that throws; 30 on `./angular` for its own context check.
+
+**Two ceilings raised for drift, 2026-12-08.** `./svelte` from 200 to 225,
+and `./react/server` from 175 to 200. No decision changes either entry, so
+their ceilings had no allowance. But what an entry adds is measured with the
+main entry in the same bundle, and it moves when the main entry grows while
+the entry's own code stays the same. At the commit "feat(snapshot): carry
+class getters on one derived prototype per class" the main entry grew by
+254 bytes. The minified code `./svelte` adds stayed at 413 bytes, but its
+gzipped share went from 187 to 200 bytes, its ceiling. `./react/server` went
+from 160 to 168 bytes the same way. At the start of stage 4 they measured
+182 and 153, and no decision plans a change to either. The main entry may
+still grow about
+535 bytes before its own ceiling. So each of the two gets an allowance of 25
+bytes for this drift, set the way the other ceilings were: the starting
+figure plus 25, plus 2%, rounded up to the next 25 bytes. The other entries
+already have that much room under their ceilings.
 
 **The main entry, change by change.**
 

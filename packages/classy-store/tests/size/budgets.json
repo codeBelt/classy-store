@@ -17,7 +17,7 @@
   },
   "./react/server": {
     "budget": 175,
-    "ceiling": 175
+    "ceiling": 200
   },
   "./vue": {
     "budget": 300,
@@ -25,7 +25,7 @@
   },
   "./svelte": {
     "budget": 200,
-    "ceiling": 200
+    "ceiling": 225
   },
   "./angular": {
     "budget": 300,
