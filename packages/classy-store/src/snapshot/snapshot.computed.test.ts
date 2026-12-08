@@ -576,3 +576,242 @@ describe('computed getters — a getter that writes, on snapshots', () => {
     expect(listener).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('computed getters — a snapshot getter that reaches the live store', () => {
+  const message = (field: string) =>
+    `@codebelt/classy-store [getter-write]: ${field}`;
+
+  /**
+   * Read `v` on a fresh store's snapshot and report what it gave or threw,
+   * the field the row is about, and the synchronous notifications the store
+   * and `other` sent while it ran.
+   */
+  function readOnSnapshot<T extends {readonly v: number}>(
+    make: () => {store: T; field: () => unknown; other?: object},
+  ) {
+    const {store, field, other} = make();
+    const listener = mock(() => {});
+    subscribe(store, listener, {sync: true});
+    if (other) subscribe(other, listener, {sync: true});
+    let result: unknown;
+    try {
+      result = snapshot(store).v;
+    } catch (error) {
+      result = error;
+    }
+    return {result, field: field(), calls: listener.mock.calls.length};
+  }
+
+  it('throws for a write through a reference to the store, with nothing written and nobody told', () => {
+    const outcome = readOnSnapshot(() => {
+      const ref: {store?: {hits: number}} = {};
+      const store = createClassyStore({
+        count: 0,
+        hits: 0,
+        get v(): number {
+          (ref.store as {hits: number}).hits++;
+          return this.count;
+        },
+      });
+      ref.store = store;
+      return {store, field: () => store.hits};
+    });
+
+    expect(outcome.result).toEqual(new TypeError(message('hits')));
+    expect(outcome.result).toBeInstanceOf(TypeError);
+    expect(outcome.field).toBe(0);
+    expect(outcome.calls).toBe(0);
+  });
+
+  it('throws for a method of the class called on the store', () => {
+    const outcome = readOnSnapshot(() => {
+      const ref: {store?: Model} = {};
+      class Model {
+        count = 0;
+        hits = 0;
+
+        touch() {
+          this.hits++;
+        }
+
+        get v(): number {
+          (ref.store as Model).touch();
+          return this.count;
+        }
+      }
+      const store = createClassyStore(new Model());
+      ref.store = store;
+      return {store, field: () => store.hits};
+    });
+
+    expect(outcome.result).toEqual(new TypeError(message('hits')));
+    expect(outcome.field).toBe(0);
+    expect(outcome.calls).toBe(0);
+  });
+
+  it('throws for a function held in a field, called as a method of the store', () => {
+    const outcome = readOnSnapshot(() => {
+      type Model = {
+        count: number;
+        hits: number;
+        touch(): void;
+        readonly v: number;
+      };
+      const ref: {store?: Model} = {};
+      const store = createClassyStore<Model>({
+        count: 0,
+        hits: 0,
+        touch() {
+          this.hits++;
+        },
+        get v() {
+          (ref.store as Model).touch();
+          return this.count;
+        },
+      });
+      ref.store = store;
+      return {store, field: () => store.hits};
+    });
+
+    expect(outcome.result).toEqual(new TypeError(message('hits')));
+    expect(outcome.field).toBe(0);
+    expect(outcome.calls).toBe(0);
+  });
+
+  it('throws for an arrow function held in a field that writes the store through a reference', () => {
+    const outcome = readOnSnapshot(() => {
+      const ref: {store?: {hits: number}} = {};
+      const store = createClassyStore({
+        count: 0,
+        hits: 0,
+        touch: () => {
+          (ref.store as {hits: number}).hits++;
+        },
+        get v(): number {
+          this.touch();
+          return this.count;
+        },
+      });
+      ref.store = store;
+      return {store, field: () => store.hits};
+    });
+
+    expect(outcome.result).toEqual(new TypeError(message('hits')));
+    expect(outcome.field).toBe(0);
+    expect(outcome.calls).toBe(0);
+  });
+
+  it('still throws from `this` for a shorthand method the getter calls', () => {
+    const outcome = readOnSnapshot(() => {
+      const store = createClassyStore({
+        count: 0,
+        hits: 0,
+        touch() {
+          this.hits++;
+        },
+        get v(): number {
+          this.touch();
+          return this.count;
+        },
+      });
+      return {store, field: () => store.hits};
+    });
+
+    expect(outcome.result).toEqual(new TypeError(message('hits')));
+    expect(outcome.field).toBe(0);
+    expect(outcome.calls).toBe(0);
+  });
+
+  it('lets a child be written through a reference to the store', () => {
+    const outcome = readOnSnapshot(() => {
+      const ref: {store?: {child: {x: number}}} = {};
+      const store = createClassyStore({
+        child: {x: 0},
+        get v(): number {
+          (ref.store as {child: {x: number}}).child.x++;
+          return 1;
+        },
+      });
+      ref.store = store;
+      return {store, field: () => store.child.x};
+    });
+
+    expect(outcome).toEqual({result: 1, field: 1, calls: 1});
+  });
+
+  it('lets another store be written', () => {
+    const outcome = readOnSnapshot(() => {
+      const other = createClassyStore({n: 0});
+      const store = createClassyStore({
+        get v(): number {
+          other.n++;
+          return 1;
+        },
+      });
+      return {store, field: () => other.n, other};
+    });
+
+    expect(outcome).toEqual({result: 1, field: 1, calls: 1});
+  });
+
+  it('lets the store be written once the snapshot getter has thrown', () => {
+    const ref: {store?: {hits: number}} = {};
+    const store = createClassyStore({
+      hits: 0,
+      get v(): number {
+        (ref.store as {hits: number}).hits++;
+        return 1;
+      },
+    });
+    ref.store = store;
+    expect(() => snapshot(store).v).toThrow(TypeError);
+
+    store.hits = 5;
+
+    expect(store.hits).toBe(5);
+  });
+
+  it('counts the live object of an older snapshot as running too', () => {
+    const ref: {store?: {hits: number; n: number}} = {};
+    const store = createClassyStore({
+      n: 0,
+      hits: 0,
+      get v(): number {
+        (ref.store as {hits: number}).hits++;
+        return this.n;
+      },
+    });
+    ref.store = store;
+    const older = snapshot(store);
+    store.n = 1;
+
+    expect(() => older.v).toThrow(new TypeError(message('hits')));
+    expect(store.hits).toBe(0);
+  });
+
+  it('throws for a nested object whose snapshot getter writes that object, and lets it write the root', () => {
+    type Root = {total: number; lines: {count: number; readonly v: number}};
+    const ref: {store?: Root} = {};
+    const store = createClassyStore<Root>({
+      total: 0,
+      lines: {
+        count: 0,
+        get v() {
+          const root = ref.store as Root;
+          root.total++;
+          root.lines.count++;
+          return 1;
+        },
+      },
+    });
+    ref.store = store;
+
+    expect(() => snapshot(store).lines.v).toThrow(
+      new TypeError(message('count')),
+    );
+    // The write to the root went through: a getter on a nested object that
+    // writes its parent or the root is unspecified.
+    expect(store.total).toBe(1);
+    expect(store.lines.count).toBe(0);
+  });
+});

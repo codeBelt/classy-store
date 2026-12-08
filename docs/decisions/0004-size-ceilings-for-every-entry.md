@@ -256,6 +256,7 @@ so the first column of both tables holds the commit's subject.
 | fix(getters): record a dependency on a getter that threw, on both layers                  | `.`   |          4,573 |      4,665 |
 | feat(getters): throw when a getter writes the object it is computed on, on the live store | `.`   |          4,615 |      4,708 |
 | feat(getters): throw when a snapshot getter writes `this`, in any code                    | `.`   |          4,645 |      4,738 |
+| feat(getters): count the live object as running while its snapshot getter runs            | `.`   |          4,686 |      4,780 |
 
 ## Changes to the tooling
 

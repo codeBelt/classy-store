@@ -314,6 +314,25 @@ function refuseGetterWrite(
   }
 }
 
+/** The key of a snapshot getter's frame: it records nothing and is no cycle. */
+const SNAPSHOT_GETTER = Symbol();
+
+/**
+ * While a getter of a snapshot runs, count the live node the snapshot was
+ * taken from as having a getter running (decision 10): a write that reaches
+ * that node by a path other than `this`, such as a reference to the store or
+ * a method called on it, throws as it does on the live store. Each call is
+ * paired with `leaveSnapshotGetter()`.
+ */
+export function enterSnapshotGetter(internal: StoreInternal): void {
+  trackerStack.push({internal, prop: SNAPSHOT_GETTER, deps: []});
+}
+
+/** End the frame `enterSnapshotGetter()` began. */
+export function leaveSnapshotGetter(): void {
+  trackerStack.pop();
+}
+
 // ── Public helpers ────────────────────────────────────────────────────────────
 
 /**

@@ -1,8 +1,10 @@
 import {markToTrack} from 'proxy-compare';
 import {
   codedMessage,
+  enterSnapshotGetter,
   getInternal,
   getterCycleError,
+  leaveSnapshotGetter,
   registerSnapshot,
 } from '../core/core';
 import type {StoreInternal} from '../core/ownership';
@@ -91,6 +93,7 @@ const runningGetters: {snap: object; prop: string | symbol}[] = [];
  */
 function computeWithTracking(
   snap: object,
+  internal: StoreInternal,
   getterFn: () => unknown,
 ): {deps: GetterDep[]; result: unknown} {
   const deps: GetterDep[] = [];
@@ -120,8 +123,13 @@ function computeWithTracking(
   };
 
   const tracked = new Proxy({}, handler);
-  const result = getterFn.call(tracked);
-  return {deps, result};
+  // The live node counts as having a getter running while the body runs.
+  enterSnapshotGetter(internal);
+  try {
+    return {deps, result: getterFn.call(tracked)};
+  } finally {
+    leaveSnapshotGetter();
+  }
 }
 
 /**
@@ -156,7 +164,7 @@ function areMemoizedDepsValid(currentSnap: object, deps: GetterDep[]): boolean {
  */
 function evaluateSnapshotGetter(
   currentSnap: object,
-  target: object,
+  internal: StoreInternal,
   key: string | symbol,
   getterFn: () => unknown,
 ): unknown {
@@ -177,10 +185,10 @@ function evaluateSnapshotGetter(
   // ── Cross-snapshot memo ──
   // Made before any getter runs, so that the getters this one reads fill the
   // same map instead of one this getter would then replace.
-  let memoMap = crossSnapshotMemo.get(target);
+  let memoMap = crossSnapshotMemo.get(internal.target);
   if (!memoMap) {
     memoMap = new Map();
-    crossSnapshotMemo.set(target, memoMap);
+    crossSnapshotMemo.set(internal.target, memoMap);
   }
   const prev = memoMap.get(key);
 
@@ -192,7 +200,7 @@ function evaluateSnapshotGetter(
       result = prev.result;
     } else {
       // Compute fresh with dep tracking.
-      const computation = computeWithTracking(currentSnap, getterFn);
+      const computation = computeWithTracking(currentSnap, internal, getterFn);
       result = computation.result;
       memoMap.set(key, {deps: computation.deps, result});
     }
@@ -238,7 +246,8 @@ function snapshotValue(
 }
 
 /** Install the nearest accessor for each key without invoking user code. */
-function installMemoizedGetters(snap: object, target: object): void {
+function installMemoizedGetters(snap: object, internal: StoreInternal): void {
+  const target = internal.target;
   const seen = new Set<string | symbol>();
   let proto: object | null = target;
   while (proto && proto !== Object.prototype) {
@@ -250,7 +259,7 @@ function installMemoizedGetters(snap: object, target: object): void {
       const getter = descriptor.get;
       function memoizedGetter(this: object) {
         return getter
-          ? evaluateSnapshotGetter(this, target, key, getter)
+          ? evaluateSnapshotGetter(this, internal, key, getter)
           : undefined;
       }
       const own = proto === target;
@@ -317,7 +326,7 @@ function createSnapshotRecursive<T extends object>(
     }
 
     // Install lazy-memoizing getters with cross-snapshot caching.
-    installMemoizedGetters(snap as Record<string | symbol, unknown>, target);
+    installMemoizedGetters(snap as Record<string | symbol, unknown>, internal);
   }
 
   markSnapshotForTracking(snap);

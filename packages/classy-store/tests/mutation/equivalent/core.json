@@ -136,15 +136,6 @@
   },
   {
     "file": "src/core/core.ts",
-    "scope": "recordDep",
-    "mutator": "ConditionalExpression",
-    "original": "!frame.seen",
-    "replacement": "false",
-    "occurrence": 1,
-    "reason": "Unreachable: `seen` is missing only while a frame checks its cached entry, and nothing reads a property through a store while that frame is on top of the stack. The check reads the raw object and the child map, and a nested getter it brings up to date pushes a frame of its own first. A read through another store proxy from there (a raw object whose prototype is a store) is stopped by the node test before it."
-  },
-  {
-    "file": "src/core/core.ts",
     "scope": "readRaw",
     "mutator": "ConditionalExpression",
     "original": "value === undefined",
