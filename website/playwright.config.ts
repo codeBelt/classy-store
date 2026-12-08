@@ -7,7 +7,7 @@ export default defineConfig({
   testDir: './tests',
   use: {baseURL},
   webServer: {
-    command: `mkdir -p .next/preview && ln -sfn ../../out .next/preview/classy-store && python3 -m http.server ${port} --bind 127.0.0.1 --directory .next/preview`,
+    command: `mkdir -p .next/preview && ln -sfn ../../out .next/preview/classy-store && bun tests/server/staticServer.ts .next/preview ${port}`,
     url: baseURL,
   },
 });
