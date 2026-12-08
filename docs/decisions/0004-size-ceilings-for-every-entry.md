@@ -250,6 +250,7 @@ so the first column of both tables holds the commit's subject.
 | feat(core): make a function in a field a method when it is read through the store | `.`   |          4,161 |      4,245 |
 | fix: make the searches of a list find the object the caller holds                 | `.`   |          4,354 |      4,442 |
 | fix: treat a plain object from another realm as state                             | `.`   |          4,419 |      4,508 |
+| perf(internal): keep isPlainObject small enough to inline                         | `.`   |          4,421 |      4,510 |
 
 ## Changes to the tooling
 

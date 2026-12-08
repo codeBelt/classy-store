@@ -46,8 +46,6 @@ export function mapOwnArrayElements<T, U>(
  */
 export const PROXYABLE = Symbol.for('@codebelt/classy-store.proxyable');
 
-const objectSource = Function.prototype.toString.call(Object);
-
 /**
  * Returns `true` if `value` is a plain object (created via `{}` or `new Object()`),
  * in this realm or another one: an iframe, or a Node `vm` context (decision 9).
@@ -59,9 +57,18 @@ export function isPlainObject(
 ): value is Record<string | symbol, unknown> {
   if (typeof value !== 'object' || value === null) return false;
   const proto = Object.getPrototypeOf(value);
-  if (proto === objectProto || proto === null) return true;
-  // Another realm's `Object.prototype` ends its chain, and its own
-  // `constructor` prints as this realm's `Object` does.
+  // Kept small, so an engine can inline it: only a prototype that is not
+  // this realm's `Object.prototype` reaches the realm check.
+  return proto === objectProto || proto === null || isOtherRealmObject(proto);
+}
+
+const objectSource = Function.prototype.toString.call(Object);
+
+/**
+ * Another realm's `Object.prototype`: it ends its chain, and its own
+ * `constructor` prints as this realm's `Object` does.
+ */
+function isOtherRealmObject(proto: object): boolean {
   if (Object.getPrototypeOf(proto) !== null) return false;
   const ctor = Object.getOwnPropertyDescriptor(proto, 'constructor')?.value;
   return (
