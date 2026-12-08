@@ -219,6 +219,21 @@ describe('a container that left the store and is still held', () => {
 });
 
 describe('subscriptions on a node that leaves the store', () => {
+  it('an unsubscribe function called twice does not lose a write made below the object in between', () => {
+    const store = createClassyStore({box: {item: {n: 1}}});
+    const box = store.box;
+    const item = box.item;
+    const stop = subscribe(box, () => {}, {sync: true});
+    delete (store as {box?: unknown}).box;
+    expect(snapshot(box).item.n).toBe(1);
+
+    stop();
+    item.n = 2;
+    stop();
+
+    expect(snapshot(box).item.n).toBe(2);
+  });
+
   // FINDING: subscribe(store.user, ...) subscribes to the object that is there
   // at that moment, not to the property. This matches the documented scope
   // ("that node's subtree"), but once store.user is replaced the subscriber
