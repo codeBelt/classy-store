@@ -1,6 +1,6 @@
 import {describe, expect, mock, test} from 'bun:test';
 import {snapshot} from '../snapshot/snapshot';
-import {batch, createClassyStore, subscribe} from './core';
+import {batch, createClassyStore, setMethodHook, subscribe} from './core';
 
 type Row = {id: number};
 
@@ -539,5 +539,58 @@ describe('batch()', () => {
     await Promise.resolve();
 
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the method hook (decision 27)', () => {
+  test('runs each method call, given the method, the proxy, the arguments and the key it was first read under', () => {
+    class Counter {
+      count = 0;
+      add(step: number) {
+        this.count += step;
+        return this.count;
+      }
+    }
+    const store = createClassyStore(new Counter());
+    const calls: unknown[][] = [];
+    setMethodHook((method, receiver, args, key) => {
+      calls.push([method, receiver, args, key]);
+      return batch(() => Reflect.apply(method, receiver, args));
+    });
+    try {
+      const add = store.add;
+      expect(add(2)).toBe(2);
+      expect(calls).toEqual([[Counter.prototype.add, store, [2], 'add']]);
+    } finally {
+      setMethodHook(undefined);
+    }
+    // Emptied, a call runs the core's own transaction again.
+    const seen = mock(() => {});
+    subscribe(store, seen, {sync: true});
+    expect(store.add(3)).toBe(5);
+    expect(calls).toHaveLength(1);
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+
+  test('is not asked to construct a function held as data', () => {
+    function Point(this: {x: number}, x: number) {
+      this.x = x;
+    }
+    const store = createClassyStore({Point});
+    const hook = mock(() => undefined);
+    setMethodHook(hook);
+    try {
+      const point = new (
+        store.Point as unknown as new (
+          x: number,
+        ) => {
+          x: number;
+        }
+      )(4);
+      expect(point.x).toBe(4);
+      expect(hook).not.toHaveBeenCalled();
+    } finally {
+      setMethodHook(undefined);
+    }
   });
 });

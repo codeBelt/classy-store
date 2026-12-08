@@ -50,10 +50,15 @@ describe('utils entry point types', () => {
     >();
   });
 
-  test('DevtoolsOptions has an optional name and an optional enabled flag', () => {
+  test('DevtoolsOptions has name, enabled and five options of the extension, all optional', () => {
     expectTypeOf<DevtoolsOptions>().toEqualTypeOf<{
       name?: string;
       enabled?: boolean;
+      maxAge?: number;
+      trace?: boolean;
+      traceLimit?: number;
+      actionsDenylist?: string | string[];
+      actionsAllowlist?: string | string[];
     }>();
   });
 

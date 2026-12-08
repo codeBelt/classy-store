@@ -3,7 +3,7 @@ title: "DevTools Tutorial"
 description: "Connect Classy Store to Redux DevTools for inspection and time-travel debugging."
 ---
 
-`devtools()` connects a store proxy to the [Redux DevTools](https://github.com/reduxjs/redux-devtools) browser extension for state inspection and time-travel debugging. It sends an initial snapshot and one update per batched store notification. Supported jump messages restore JSON data fields into the live store.
+`devtools()` connects a store proxy to the [Redux DevTools](https://github.com/reduxjs/redux-devtools) browser extension for state inspection and time-travel debugging. It sends an initial snapshot, then one entry per store method call, named after the method, and one `STORE_UPDATE` entry for the direct writes made in one task. Supported jump messages restore JSON data fields into the live store.
 
 [Try the DevTools example →](/examples/devtools/)
 
@@ -60,20 +60,20 @@ Open the Redux DevTools panel in your browser. Select `CounterStore` to inspect 
 
 ```ts
 counterStore.increment();
-await Promise.resolve();
-// STORE_UPDATE: count 1, step 1, doubled 2.
-
-counterStore.increment();
-await Promise.resolve();
-// STORE_UPDATE: count 2, step 1, doubled 4.
+// increment: count 1, step 1.
 
 counterStore.setStep(5);
 counterStore.increment();
+// setStep: count 1, step 5.
+// increment: count 6, step 5.
+
+counterStore.count = 10;
+counterStore.step = 2;
 await Promise.resolve();
-// One STORE_UPDATE for both writes: count 7, step 5, doubled 14.
+// One STORE_UPDATE for both direct writes: count 10, step 2.
 ```
 
-Each batched mutation appears as a new entry in the DevTools timeline.
+A store method sends one entry when the outermost call returns, named after the key the method was first read under: a method that calls another sends one entry, under the outer name. An arrow function held in a field is named after its field the same way, even where its own `name` is empty. A function held under two keys has the name of the key that was read first: after `store.b = store.a`, a call of `store.b()` is named `a`. Direct writes outside a method send one `STORE_UPDATE` entry per task, from a microtask, so a loop of writes takes one snapshot. A direct write still waiting when a method returns is part of the method's entry.
 
 ### 4. Time-travel
 
@@ -93,15 +93,22 @@ After disconnecting, mutations are no longer sent to DevTools and time-travel me
 function devtools<T extends object>(
   proxyStore: T,
   options?: DevtoolsOptions,
-): () => void;
+): DevtoolsHandle;
 ```
 
 ### Options
 
-| Option    | Type      | Default         | Description                              |
-| --------- | --------- | --------------- | ---------------------------------------- |
-| `name`    | `string`  | `'ClassyStore'` | Display name in the DevTools panel       |
-| `enabled` | `boolean` | `true`          | Set to `false` to disable (inert handle) |
+| Option             | Type                 | Default         | Description                                    |
+| ------------------ | -------------------- | --------------- | ---------------------------------------------- |
+| `name`             | `string`             | `'ClassyStore'` | Display name in the DevTools panel             |
+| `enabled`          | `boolean`            | `true`          | Set to `false` to disable (inert handle)       |
+| `maxAge`           | `number`             | 50              | Entries the extension keeps                    |
+| `trace`            | `boolean`            | —               | Passed to the extension's `connect()` as it is |
+| `traceLimit`       | `number`             | —               | Passed to the extension's `connect()` as it is |
+| `actionsDenylist`  | `string \| string[]` | —               | Entry names the extension hides                |
+| `actionsAllowlist` | `string \| string[]` | —               | The only entry names the extension shows       |
+
+The list is named, so a misspelt option is a type error. The options other than `enabled` reach the extension's `connect()` as they are given; the defaults in the table are the extension's.
 
 ### Return value
 
@@ -109,9 +116,9 @@ A `DevtoolsHandle`, the same shape of handle that `persist()` and `withHistory()
 
 ## How It Works
 
-1. **Connect:** calls `window.__REDUX_DEVTOOLS_EXTENSION__.connect({ name })` to create a DevTools connection.
+1. **Connect:** calls `window.__REDUX_DEVTOOLS_EXTENSION__.connect({name, ...})` with the options of the extension to create a DevTools connection.
 2. **Init:** sends the initial snapshot via `connection.init(snapshot(store))`.
-3. **Subscribe:** uses `subscribe(store, ...)` to listen for mutations. On each batched mutation, sends `snapshot(store)` to DevTools via `connection.send()`.
+3. **Subscribe:** subscribes on the synchronous channel, `subscribe(store, ..., {sync: true})`. While at least one connection is open, the core hands each store method call to `devtools`, which runs it as one transaction and notes the key the method was read under. When the outermost method returns, the entry is sent with that name and one snapshot. Direct writes outside a method send one `STORE_UPDATE` entry per task, from a microtask.
 4. **Time-travel:** listens for `DISPATCH` messages from DevTools. For `JUMP_TO_STATE` and `JUMP_TO_ACTION`, it parses the state and assigns top-level data fields to the store proxy, skipping top-level getters and methods.
 5. **Dispose:** unsubscribes from the store and removes the DevTools message listener.
 

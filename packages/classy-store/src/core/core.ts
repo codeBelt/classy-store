@@ -481,6 +481,8 @@ function transactional(
     // A constructor written as a `function` stays constructible, as a bound
     // function would.
     if (new.target) return Reflect.construct(method, args);
+    // `devtools`, while connected, runs the call itself to name its entry.
+    if (methodHook) return methodHook(method, proxy, args, key);
     transactionDepth++;
     try {
       return Reflect.apply(method, proxy, args);
@@ -490,6 +492,31 @@ function transactional(
   };
   Object.defineProperty(wrapper, 'name', {value: String(key)});
   return wrapper;
+}
+
+/**
+ * Runs a store method's call in place of the core: given the function, the
+ * proxy, the arguments and the key the method was first read under. It must
+ * run the call as one transaction, as `batch()` does.
+ */
+type MethodHook = (
+  method: Method,
+  receiver: object,
+  args: unknown[],
+  key: string | symbol,
+) => unknown;
+
+/** Empty unless `devtools` is connected (decision 27). */
+let methodHook: MethodHook | undefined;
+
+/** @internal `devtools` fills the hook while connected, and empties it. */
+export function setMethodHook(hook: MethodHook | undefined): void {
+  methodHook = hook;
+}
+
+/** The method hook installed now. For tests. */
+export function installedMethodHook(): MethodHook | undefined {
+  return methodHook;
 }
 
 /**

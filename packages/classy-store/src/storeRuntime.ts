@@ -9,6 +9,7 @@ export {
   identityOf,
   isTrackingProxy,
   registerTrackingProxy,
+  setMethodHook,
   subscribe,
   unwrap,
 } from './core/core';

@@ -291,6 +291,8 @@ so the first column of both tables holds the commit's subject.
 | feat(persist): make a restore all or nothing                                                     | `./utils`       |          3,111 |      3,174 |
 | feat(persist): flush a pending save on pagehide, and write back only an expiry stamp             | `./utils`       |          3,163 |      3,227 |
 | feat(persist): ignore a storage event from another storage area                                  | `./utils`       |          3,183 |      3,247 |
+| feat(devtools): name entries after the method, through a hook in the core                        | `.`             |          5,291 |      5,397 |
+| feat(devtools): name entries after the method, through a hook in the core                        | `./utils`       |          3,295 |      3,361 |
 
 ## Changes to the tooling
 

@@ -1,4 +1,4 @@
-import {snapshot, subscribe} from '../../storeRuntime';
+import {batch, setMethodHook, snapshot, subscribe} from '../../storeRuntime';
 import {findGetterDescriptor} from '../internal/internal';
 
 // ── Redux DevTools types (minimal subset) ────────────────────────────────────
@@ -16,7 +16,7 @@ type DevToolsConnection = {
 };
 
 type DevToolsExtension = {
-  connect: (options?: {name?: string}) => DevToolsConnection;
+  connect: (options: Omit<DevtoolsOptions, 'enabled'>) => DevToolsConnection;
 };
 
 // Read the extension through a local type. Declaring it on the global `Window`
@@ -30,6 +30,16 @@ export type DevtoolsOptions = {
   name?: string;
   /** Set to `false` to disable the integration (returns an inert handle). Defaults to `true`. */
   enabled?: boolean;
+  /** How many entries the extension keeps. Its own default is 50. */
+  maxAge?: number;
+  /** Passed to the extension's `connect()` as it is. */
+  trace?: boolean;
+  /** Passed to the extension's `connect()` as it is. */
+  traceLimit?: number;
+  /** Passed to the extension's `connect()` as it is. */
+  actionsDenylist?: string | string[];
+  /** Passed to the extension's `connect()` as it is. */
+  actionsAllowlist?: string | string[];
 };
 
 export type DevtoolsHandle = {
@@ -39,10 +49,37 @@ export type DevtoolsHandle = {
 
 // ── Implementation ───────────────────────────────────────────────────────────
 
+/** Open connections, in this copy of the module. */
+let connections = 0;
+/** The key of the outermost store method running now, while connected. */
+let currentAction: string | undefined;
+
+/**
+ * The core's method hook (decision 27): it runs every store method call while
+ * at least one connection is open, and names the entry after the key the
+ * outermost method was first read under.
+ */
+function named(
+  method: (...args: unknown[]) => unknown,
+  receiver: object,
+  args: unknown[],
+  key: string | symbol,
+): unknown {
+  const outer = currentAction;
+  currentAction ??= String(key);
+  try {
+    return batch(() => Reflect.apply(method, receiver, args));
+  } finally {
+    currentAction = outer;
+  }
+}
+
 /**
  * Connect a store proxy to Redux DevTools for state inspection and time-travel debugging.
  *
- * Uses `subscribe()` + `snapshot()` to send state on each change.
+ * Each outermost store method sends one entry, named after the key the method
+ * was first read under, when it returns. Direct writes made in one task send
+ * one `STORE_UPDATE` entry, from a microtask.
  * Listens for `DISPATCH` messages (`JUMP_TO_STATE`, `JUMP_TO_ACTION`) and applies
  * the received state back to the store proxy, skipping getters and methods.
  *
@@ -54,7 +91,11 @@ export function devtools<T extends object>(
   proxyStore: T,
   options?: DevtoolsOptions,
 ): DevtoolsHandle {
-  const {name = 'ClassyStore', enabled = true} = options ?? {};
+  const {
+    name = 'ClassyStore',
+    enabled = true,
+    ...extensionOptions
+  } = options ?? {};
 
   const extension =
     enabled && typeof window !== 'undefined'
@@ -63,7 +104,8 @@ export function devtools<T extends object>(
   // Guard: no extension or disabled
   if (!extension) return {dispose() {}};
 
-  const connection = extension.connect({name});
+  const connection = extension.connect({name, ...extensionOptions});
+  if (!connections++) setMethodHook(named);
 
   // Send initial state
   connection.init(snapshot(proxyStore));
@@ -71,12 +113,32 @@ export function devtools<T extends object>(
   // Track whether we're currently applying time-travel state to avoid
   // re-sending the state we just applied.
   let isTimeTraveling = false;
+  let disposed = false;
+  // A direct write is waiting for this task's `STORE_UPDATE` entry.
+  let directWrites = false;
 
-  // Subscribe to store mutations → send to DevTools
-  const unsubscribeFromStore = subscribe(proxyStore, () => {
-    if (isTimeTraveling) return;
-    connection.send({type: 'STORE_UPDATE'}, snapshot(proxyStore));
-  });
+  const unsubscribeFromStore = subscribe(
+    proxyStore,
+    () => {
+      if (isTimeTraveling) return;
+      if (currentAction !== undefined) {
+        // A direct write still waiting in this task is part of this entry.
+        directWrites = false;
+        connection.send({type: currentAction}, snapshot(proxyStore));
+        return;
+      }
+      // Direct writes outside a method: one entry per task, so a loop of
+      // writes takes one snapshot and not one per write.
+      if (directWrites) return;
+      directWrites = true;
+      queueMicrotask(() => {
+        if (!directWrites || disposed) return;
+        directWrites = false;
+        connection.send({type: 'STORE_UPDATE'}, snapshot(proxyStore));
+      });
+    },
+    {sync: true},
+  );
 
   // Listen for DevTools dispatches (time-travel)
   const devToolsUnsub = connection.subscribe((message: DevToolsMessage) => {
@@ -112,11 +174,11 @@ export function devtools<T extends object>(
     }
   });
 
-  let disposed = false;
   return {
     dispose() {
       if (disposed) return;
       disposed = true;
+      if (!--connections) setMethodHook(undefined);
       unsubscribeFromStore();
       devToolsUnsub();
     },
