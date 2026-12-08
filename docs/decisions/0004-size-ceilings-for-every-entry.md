@@ -283,6 +283,7 @@ so the first column of both tables holds the commit's subject.
 | feat(core): make a setter a transaction                                                   | `.`             |          5,247 |      5,352 |
 | feat(core): refuse a promise in batch() by its type, and an async function when it runs   | `.`             |          5,276 |      5,382 |
 | feat(collections): give reactive collections one membership rule                          | `./collections` |            790 |        806 |
+| feat(collections): answer `has()` and `get()` on a collection snapshot from an index      | `./collections` |            885 |        903 |
 
 ## Changes to the tooling
 

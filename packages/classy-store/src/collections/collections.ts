@@ -82,10 +82,11 @@ function zeroed<T>(member: T): T {
  *
  * Members are compared by identity, so an object matches whether it is given
  * raw, as a store proxy, or as a snapshot of the same object; primitives use
- * `Object.is`, and the methods keep `-0` as `0`. Live state and plain snapshots are scanned on the raw array,
- * with no proxy work per entry. A tracked read in a React component still goes
- * entry by entry through its proxy, so that the component records what it
- * compared.
+ * `Object.is`, and the methods keep `-0` as `0`. Live state is scanned on the
+ * raw array, with no proxy work per entry, and keeps no index. A tracked read
+ * in a React component still goes entry by entry through its proxy, so that
+ * the component records what it compared. Only an array that no proxy wraps
+ * can be a snapshot's, which `indexedLookup` answers once it is indexed.
  */
 function indexOfMember(
   backing: readonly unknown[],
@@ -93,7 +94,14 @@ function indexOfMember(
   keyed: boolean,
 ): number {
   const wanted = zeroed(identityOf(member));
-  const source = isTrackingProxy(backing) ? backing : unwrap(backing);
+  let source = backing;
+  if (!isTrackingProxy(backing)) {
+    source = unwrap(backing);
+    if (source === backing) {
+      const found = indexedLookup(source, wanted, keyed);
+      if (found !== undefined) return found;
+    }
+  }
   for (let index = 0; index < source.length; index++) {
     const entry = source[index];
     const candidate = keyed ? (entry as readonly unknown[])[0] : entry;
@@ -104,6 +112,49 @@ function indexOfMember(
     if (Object.is(identity, wanted)) return index;
   }
   return -1;
+}
+
+/**
+ * The position of each member of a snapshot's backing array, by identity.
+ * The array is frozen, so an index never goes stale, and a newer snapshot
+ * that shares the array shares its index. `null` marks an array looked up
+ * once: the index is built on the second lookup, so a snapshot that is
+ * looked up once, as after each write, costs one scan and no more.
+ */
+const snapshotIndexes = new WeakMap<
+  readonly unknown[],
+  Map<unknown, number> | null
+>();
+
+/**
+ * Answer a lookup on an array that no proxy wraps from its index, when it is
+ * a snapshot's and was looked up before; `undefined` leaves it to the scan.
+ */
+function indexedLookup(
+  source: readonly unknown[],
+  wanted: unknown,
+  keyed: boolean,
+): number | undefined {
+  let index = snapshotIndexes.get(source);
+  if (index === undefined) {
+    // A snapshot is registered with its source. `Object.isFrozen` would read
+    // every element.
+    if (identityOf(source) !== source) snapshotIndexes.set(source, null);
+    return undefined;
+  }
+  if (index === null) {
+    index = new Map();
+    // Backwards, so that the first of two equal members wins, as in a scan.
+    for (let at = source.length; at--; ) {
+      const entry = source[at];
+      index.set(
+        identityOf(keyed ? (entry as readonly unknown[])[0] : entry),
+        at,
+      );
+    }
+    snapshotIndexes.set(source, index);
+  }
+  return index.get(wanted) ?? -1;
 }
 
 // ── ReactiveMap ───────────────────────────────────────────────────────────────
