@@ -174,3 +174,37 @@ suite in Chromium (54 tests), `test:react:compatibility`,
 `test:frameworks:compatibility` (Vue, Svelte and Solid),
 `test:angular:compatibility` and `test:react:next`. WebKit and Firefox run
 in CI only.
+
+## Checkpoints 7 and 8: after the collections and the utilities
+
+The two checkpoints were taken together at `33985ca`, after T-32 to T-48:
+the collections of step 7 have not changed since T-33, and every check of
+checkpoint 7 is also one of checkpoint 8. `core-bun-checkpoint-8.json` and
+`core-node-checkpoint-8.json` are the full core benchmark there. Every ratio
+is inside its limit (the median, with the limit beside it):
+
+| Ratio           |  Bun | Limit |  Node | Limit |
+| --------------- | ---: | ----: | ----: | ----: |
+| read            | 4.64 |    20 |  1.54 |   2.5 |
+| write           | 1.81 |   3.2 | 0.954 |   1.7 |
+| cached getter   | 10.3 |    41 |  2.39 |   5.3 |
+| cached snapshot |  2.5 |    10 | 0.681 |   1.8 |
+
+The ratios are those of checkpoint 6: steps 7 and 8 left the core's paths
+alone, and the `devtools` hook of T-41 timed level with the commit before
+it. The collections' lookups, timed again on a quiet machine on Node at
+T-33 against the commit before: `collection.has.primitive` -0.6% and
+`collection.has.object` -1.0%.
+
+Mutation, none unexplained: `collections.ts` at T-33 (245 mutants),
+`core.ts` at T-44 (931), `cloneSnapshot.ts`, `history.ts`, `devtools.ts`
+and `subscribe-key.ts` at T-48 (584), and `persist.ts` again here, after
+the restore it uses changed (605). The full suite (1,911 tests), the
+typecheck, coverage, `bun run size` (the main entry 5,291 bytes, budget
+5,397; `./utils` adds 3,997, budget 4,077, ceiling 4,350;
+`./collections` adds 885, budget 903, ceiling 950), `bun run check:floor`,
+`bun run check:package`, the fuzz at 600 seeds, the React compatibility
+suite, the browser suite in Chromium (57 tests, the persistence spec among
+them) and `bun run docs:build` pass at T-48. `bun run docs:test` passes
+there for every demo the utilities changed; its other failures change from
+run to run with the local server (see `REVIEW_PLAN.md`), and CI runs it.

@@ -413,18 +413,49 @@ commit. Its working results are in `review/stage-4/`.
 - Checkpoint 6 passes at `8f7c9aa`, with every framework suite:
   `review/stage-4/README.md` has its figures. The write ratio fell to 1.82
   on Bun and 0.951 on Node.
-- Steps 7 and 8 are built by three helpers at once, each in its own
-  worktree from `8f7c9aa`, under the briefs `review/stage-4/briefs/step7.md`
-  and `step8.md`: T-32 and T-33 (the collections, reported:
-  `107a736` and `79fc497` on `stage4/t32`), T-34 to T-40 (`persist`, on
-  `stage4/t34`) and T-41 to T-44 (`devtools`, on `stage4/t41`). T-45 to
-  T-47 follow T-42, which changes the restore they share; T-48 follows.
-- A docs page test failed once in CI at `8f7c9aa` (the search dialog did
-  not open: a click before the page hydrated). The test now clicks until
-  the dialog is open, in a commit of its own.
+- Steps 7 and 8 were built by four helpers in their own worktrees, under
+  the briefs `review/stage-4/briefs/step7.md` and `step8.md`, and landed in
+  task order, each commit with its budget line and a review note:
+  - T-32 and T-33 at `8c843ed` and `2349444`: one membership rule for the
+    collections, and an index for `has()` and `get()` on a snapshot.
+    `./collections` adds 885 bytes, budget 903, ceiling 950.
+  - T-34 to T-40 at `690ae20` to `a254c1a`, and `d23b44b`, which kills
+    what their mutation run found: the `persist` rules of decisions 19 and
+    21 to 25. The fixture line T-36 needs was moved into T-36, so every
+    commit is green on its own.
+  - T-41 to T-44 at `57444d3` to `70c37a5`: `devtools` named after the
+    method through a hook in the core, an exact jump through one restore
+    shared with `withHistory`, `enabled` by `NODE_ENV`, and the root
+    store's getter values. The hook costs nothing measurable.
+  - `ac5ab1f`: the docs site's preferences demo gives up an invalid stored
+    record from `onError`, as the persist tutorial says; since T-35 the
+    record is kept, and the Docs workflow failed on it at `d23b44b`.
+  - T-45 to T-48 at `894ca35` to `33985ca`: the restore in place, the
+    same-tick undo, function fields by reference, and `subscribeKey`
+    without a snapshot of the whole store. `./utils` adds 3,997 bytes,
+    budget 4,077, ceiling 4,350.
+- `bun run docs:test` is not reliable on this machine: it serves the export
+  with Python's `http.server`, which drops connections under load, and the
+  failures change from run to run. Before pushing a change to a demo, run
+  `bun run docs:build` and then `docs:test`, and judge each failing test by
+  whether it passes in another run; CI is the final check.
+- Steps 9, 10 and 12 are being built by three helpers at once from
+  `33985ca`, under the briefs `step9.md`, `step10.md` and `step12.md`:
+  T-49 and T-50 (the base class, `stage4/t49`), T-51 to T-54 (the
+  adapters, `stage4/t51`) and T-57 and T-58 (the repository,
+  `stage4/t57`). Step 11 (T-55 and T-56) changes the core and follows
+  step 9.
 
-**Next:** land T-32 and T-33, then the `persist` and `devtools` tasks as
-their helpers report, then T-45 to T-48 and checkpoints 7 and 8.
+- Checkpoints 7 and 8 pass at `33985ca`, taken together:
+  `review/stage-4/README.md` has their figures.
+- T-57 and T-58 at `fed7f87` and `07698ac`, landed ahead of steps 9 to 11
+  because they touch only the workflows and `CONTRIBUTING.md`: `bun audit`
+  reports in CI, and every action is pinned to the commit its tag names
+  (each checked here, and each major tag points at the same commit today),
+  with a Dependabot file that keeps the pins current.
+
+**Next:** land steps 9 and 10 as their helpers report, then step 11, the
+independent review and T-59.
 
 The throwaway worktrees of the step 7 fixers are in the scratchpad, on the
 branches `step7/fix-spec`, `step7/fix-records` and `step7/fix-tasks`, which
