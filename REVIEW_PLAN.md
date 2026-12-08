@@ -399,8 +399,32 @@ commit. Its working results are in `review/stage-4/`.
   figures. T-29 to T-31 are being built by one helper on `stage4/t29`
   from T-28's squashed commit.
 
-**Next:** land T-28, then T-29 to T-31 as their helper reports, then
-checkpoint 6.
+- T-28 at `b8c12b6`: one delivery queue with a bound (decision 13), the
+  helper's three commits squashed into one. The review added a test: a
+  loop that starts when a transaction closes counts 100 rounds too. The
+  main entry is 5,200 bytes (+138), budget 5,304.
+- T-29 to T-31 at `3edf572`, `1b8532b` and `8f7c9aa`: a subscriber's
+  error and rejection are reported and the report is guarded (decision
+  14), a setter is a transaction (decision 15), and `batch()` refuses a
+  promise by its type and an `async` function when it runs (decision 16).
+  Kept as built; the review rewrote one type assertion that the floor
+  guard did not count. Timed together against T-28: every row within 1.4%
+  on both engines. The main entry is 5,276 bytes, budget 5,382.
+- Checkpoint 6 passes at `8f7c9aa`, with every framework suite:
+  `review/stage-4/README.md` has its figures. The write ratio fell to 1.82
+  on Bun and 0.951 on Node.
+- Steps 7 and 8 are built by three helpers at once, each in its own
+  worktree from `8f7c9aa`, under the briefs `review/stage-4/briefs/step7.md`
+  and `step8.md`: T-32 and T-33 (the collections, reported:
+  `107a736` and `79fc497` on `stage4/t32`), T-34 to T-40 (`persist`, on
+  `stage4/t34`) and T-41 to T-44 (`devtools`, on `stage4/t41`). T-45 to
+  T-47 follow T-42, which changes the restore they share; T-48 follows.
+- A docs page test failed once in CI at `8f7c9aa` (the search dialog did
+  not open: a click before the page hydrated). The test now clicks until
+  the dialog is open, in a commit of its own.
+
+**Next:** land T-32 and T-33, then the `persist` and `devtools` tasks as
+their helpers report, then T-45 to T-48 and checkpoints 7 and 8.
 
 The throwaway worktrees of the step 7 fixers are in the scratchpad, on the
 branches `step7/fix-spec`, `step7/fix-records` and `step7/fix-tasks`, which

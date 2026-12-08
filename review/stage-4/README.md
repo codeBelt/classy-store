@@ -141,3 +141,36 @@ lives on in the store" failed once under load in an unchanged sandbox.
 fresh objects that `core.characterisation.detached.test.ts` already had.
 The run again at `cba706e`, over `snapshot.ts`, `core.ts`, `history.ts`
 and `collections.ts`: 245, 855, 166 and 208 mutants, none unexplained and no stale entry. The 18 that time out on `collections.ts` are loops in its iterators that a mutant makes endless.
+
+## Checkpoint 6: after the delivery of step 6
+
+`core-bun-checkpoint-6.json` and `core-node-checkpoint-6.json` are the full
+core benchmark at `8f7c9aa`, after T-28 to T-31. Every ratio is inside its
+limit (the median, with the limit beside it):
+
+| Ratio           |  Bun | Limit |  Node | Limit |
+| --------------- | ---: | ----: | ----: | ----: |
+| read            | 4.66 |    20 |  1.57 |   2.5 |
+| write           | 1.82 |   3.2 | 0.951 |   1.7 |
+| cached getter   | 10.8 |    41 |  2.37 |   5.3 |
+| cached snapshot | 2.34 |    10 | 0.706 |   1.8 |
+
+The write ratio fell, as decision 13 said it would: 2.25 to 1.82 on Bun and
+1.3 to 0.951 on Node since checkpoint 5 (the spike measured 2.69 to 2.21
+and 1.4 to 1.06). A direct write is about a quarter faster on both
+engines. Three helper agents were building steps 7 and 8 during this run,
+at a load average of 5 to 10: `store.write.sync` read 250 ns on Node in
+it, against 234 in the stage 1 baseline, while the alternating rounds on
+a quiet machine that chose T-28's form put it level with the commit
+before.
+
+The mutation run over `core.ts` and `ownership.ts` at the same code
+(T-31's review): 926 and 148 mutants, none unexplained.
+`bun run test` (the repository's whole suite), `bun run test:coverage`
+(1,760 tests, every file at 100%), the typecheck, `bun run size` (the main
+entry 5,276 bytes, budget 5,382, ceiling 5,575), `bun run check:floor`,
+both fuzz files with 600 seeds, and every framework suite pass: the browser
+suite in Chromium (54 tests), `test:react:compatibility`,
+`test:frameworks:compatibility` (Vue, Svelte and Solid),
+`test:angular:compatibility` and `test:react:next`. WebKit and Firefox run
+in CI only.
