@@ -223,5 +223,14 @@
     "replacement": "true",
     "occurrence": 1,
     "reason": "Performance only: sourceOf() answers a value that is not a method it handed out with the value itself, a primitive included, since WeakMap.get answers undefined for a key that is not an object. The test spares two lookups on every write of a primitive."
+  },
+  {
+    "file": "src/core/core.ts",
+    "scope": "(module)",
+    "mutator": "EqualityOperator",
+    "original": "found > at",
+    "replacement": "found >= at",
+    "occurrence": 1,
+    "reason": "Same behaviour: the two differ only when found equals at, and then the search either keeps at or sets it to the value it already holds."
   }
 ]

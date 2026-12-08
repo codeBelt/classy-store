@@ -248,6 +248,7 @@ so the first column of both tables holds the commit's subject.
 | fix: make a definition through the store a write                                  | `.`   |          3,847 |      3,924 |
 | fix: store raw values on write, and keep a child through a freeze                 | `.`   |          3,972 |      4,052 |
 | feat(core): make a function in a field a method when it is read through the store | `.`   |          4,161 |      4,245 |
+| fix: make the searches of a list find the object the caller holds                 | `.`   |          4,354 |      4,442 |
 
 ## Changes to the tooling
 

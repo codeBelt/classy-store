@@ -370,13 +370,48 @@ function transactional(
     }
   };
   Object.defineProperty(wrapper, 'name', {value: String(key)});
-  methodSources.set(wrapper, method);
   return wrapper;
 }
 
 /**
+ * `includes`, `indexOf` and `lastIndexOf` of a list in a store, run on its raw
+ * list (decision 6). The raw list holds an object in a store by its raw form,
+ * or in an older list by its proxy, and any other value by itself. So the
+ * answer is the nearest hit of the engine's own search for the value given
+ * and, when it is a form of an object in a store, for that object's raw form
+ * and its proxy. A primitive goes to the native method, and `fromIndex` is
+ * passed on unchanged.
+ */
+const listSearches = new Map<unknown, Method>();
+for (const name of ['includes', 'indexOf', 'lastIndexOf'] as const) {
+  const native = Array.prototype[name] as Method;
+  const back = name === 'lastIndexOf';
+  const search = back ? Array.prototype.lastIndexOf : Array.prototype.indexOf;
+  listSearches.set(
+    native,
+    function (this: object, wanted: unknown, ...from: unknown[]) {
+      const list = (internalsMap.get(this) as StoreInternal).target;
+      // A primitive goes to the native method. `null` takes the path below,
+      // where the engine's search finds it as the native one does.
+      if (typeof wanted !== 'object') return native.call(list, wanted, ...from);
+      // `WeakMap.get` answers `undefined` for `null`.
+      const ref = unwrap(wanted) as object;
+      const node = targetNodes.get(snapshotSources.get(ref) ?? ref);
+      let at = -1;
+      for (const form of node ? [ref, node.target, node.proxy] : [ref]) {
+        const found = search.call(list, form, ...(from as [number]));
+        // The nearest hit: the lowest index, or the highest for lastIndexOf.
+        if (found >= 0 && (at < 0 || back === found > at)) at = found;
+      }
+      return name === 'includes' ? at >= 0 : at;
+    },
+  );
+}
+
+/**
  * The method of `fn` in a node's table, made on its first read and bound to
- * the node's proxy, whatever object that read came through.
+ * the node's proxy, whatever object that read came through. A search of a
+ * list runs the store's own search.
  */
 function methodOf(
   methods: WeakMap<object, Method>,
@@ -386,7 +421,8 @@ function methodOf(
 ): Method {
   let method = methods.get(fn);
   if (!method) {
-    method = transactional(fn, proxy, key);
+    method = transactional(listSearches.get(fn) ?? fn, proxy, key);
+    methodSources.set(method, fn);
     methods.set(fn, method);
   }
   return method;

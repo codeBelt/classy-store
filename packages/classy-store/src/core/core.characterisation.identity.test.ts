@@ -880,8 +880,8 @@ describe('reference stability', () => {
 });
 
 describe('looking an object up in a store array', () => {
-  // FINDING: a store array holds proxies, so includes(), indexOf() and lastIndexOf() return false or -1 for a raw object that is in the array. Reactive collections match a raw object, its proxy and its snapshots as one member; arrays do not.
-  it('includes(), indexOf() and lastIndexOf() find an element by its proxy and not by its raw object', () => {
+  // An element in a store is found by its raw object as well as by its proxy (decision 6).
+  it('includes(), indexOf() and lastIndexOf() find an element by its proxy and by its raw object', () => {
     const raw = {id: 1};
     const store = createClassyStore({list: [raw, {id: 2}, raw]});
     const proxy = store.list[0];
@@ -890,20 +890,20 @@ describe('looking an object up in a store array', () => {
     expect(store.list.indexOf(proxy)).toBe(0);
     expect(store.list.lastIndexOf(proxy)).toBe(2);
 
-    expect(store.list.includes(raw)).toBe(false);
-    expect(store.list.indexOf(raw)).toBe(-1);
-    expect(store.list.lastIndexOf(raw)).toBe(-1);
+    expect(store.list.includes(raw)).toBe(true);
+    expect(store.list.indexOf(raw)).toBe(0);
+    expect(store.list.lastIndexOf(raw)).toBe(2);
   });
 
-  // FINDING: list.push(row) followed by list.includes(row) is false, because the array hands back a proxy of the row that was pushed.
-  it('an object is not found by includes() or indexOf() right after it was pushed', () => {
+  // list.push(row) followed by list.includes(row) is true, though the array hands back a proxy of the row (decision 6).
+  it('an object is found by includes() and indexOf() right after it was pushed', () => {
     const store = createClassyStore({list: [] as {id: number}[]});
     const pushed = {id: 3};
 
     store.list.push(pushed);
 
-    expect(store.list.includes(pushed)).toBe(false);
-    expect(store.list.indexOf(pushed)).toBe(-1);
+    expect(store.list.includes(pushed)).toBe(true);
+    expect(store.list.indexOf(pushed)).toBe(0);
     expect(store.list[0]).not.toBe(pushed);
     expect(store.list.includes(store.list[0])).toBe(true);
   });
