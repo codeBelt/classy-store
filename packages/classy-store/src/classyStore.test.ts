@@ -1,4 +1,4 @@
-import {afterAll, describe, expect, expectTypeOf, it} from 'bun:test';
+import {afterAll, describe, expect, expectTypeOf, it, spyOn} from 'bun:test';
 import {
   mkdirSync,
   mkdtempSync,
@@ -254,22 +254,31 @@ describe('a class that extends ClassyStore', () => {
     expect(snapshot(list).rows[0]).toBe(snapshot(list).byId.a);
   });
 
-  it('the same class without the base, through createClassyStore, loses the writes of an arrow field', () => {
+  it('the same class without the base, through createClassyStore, loses the writes of an arrow field, which development reports', () => {
     class Plain {
       count = 0;
       inc = () => {
         this.count++;
       };
     }
-    const plain = createClassyStore(new Plain());
-    const before = snapshot(plain);
-    let calls = 0;
-    subscribe(plain, () => calls++, {sync: true});
-    plain.inc();
-    expect(calls).toBe(0);
-    expect(snapshot(plain)).toBe(before);
-    expect(before.count).toBe(0);
-    expect(plain.count).toBe(1);
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const plain = createClassyStore(new Plain());
+      const before = snapshot(plain);
+      let calls = 0;
+      subscribe(plain, () => calls++, {sync: true});
+      plain.inc();
+      expect(calls).toBe(0);
+      expect(snapshot(plain)).toBe(before);
+      expect(before.count).toBe(0);
+      expect(plain.count).toBe(1);
+      // The lost write is reported (decision 36).
+      expect(warn.mock.calls).toEqual([
+        ['@codebelt/classy-store [lost-write]: count'],
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

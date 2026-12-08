@@ -108,14 +108,40 @@ It leaked 218 bytes into the production bundle, where an inline read cost 6.
   nothing that was not one.
 - An inline read on the path of a write cost 184 nanoseconds on unbundled
   Node, which is why the guard reads the environment after a cheap test.
-- The once-per-task form was not built. The check was measured always on,
-  not behind the guard; it is measured there first.
+- The once-per-task form was built in stage 4 (T-56), behind the guard, and
+  met the condition below on both engines.
+- A cached `snapshot()` now asks a set whether its store was compared in this
+  task, in every build, because a bundler cannot drop that call: about 2
+  nanoseconds on Bun and 3.5 on Node, inside the cost limit on both. A
+  production bundle of the main entry grows by 15 bytes gzipped.
 - An application takes about one snapshot per store per task and pays for
   the comparison each time in development.
 
 ## Measured cost of the development path
 
-To be filled in when the check lands.
+Measured in stage 4 with the core benchmark, which loads the built file with
+`NODE_ENV` not set: every figure is on the development path. The
+row `snapshot.task` (T-55) takes one cached snapshot per task of the
+1,000-row store of `snapshot.afterWrite`, so the comparison runs at every
+snapshot of it. Three rounds, alternating the commit of T-55 (without the
+check) and T-56 (with it), five runs each, on an Apple M1 Max with no other
+agent at work: the median of the three round medians, in nanoseconds per
+operation, and in brackets the lowest and highest run of all three rounds.
 
-| Commit | Row | Engine | Without the check | With the check | `snapshot.afterWrite` |
-| ------ | --- | ------ | ----------------: | -------------: | --------------------: |
+| Commit | Row                   | Engine |         Without the check |            With the check |
+| ------ | --------------------- | ------ | ------------------------: | ------------------------: |
+| T-56   | `snapshot.task`       | Bun    |          28.6 (28.3–33.9) |             345 (338–498) |
+| T-56   | `snapshot.afterWrite` | Bun    | 130,521 (127,653–134,661) | 129,525 (127,754–131,443) |
+| T-56   | `snapshot.task`       | Node   |          50.9 (48.5–55.5) |             661 (646–676) |
+| T-56   | `snapshot.afterWrite` | Node   |    55,145 (53,495–60,120) |    54,596 (52,679–57,187) |
+| T-56   | `snapshot.cached`     | Bun    |          4.97 (4.72–5.63) |          7.09 (6.96–7.75) |
+| T-56   | `snapshot.cached`     | Node   |          14.9 (14.6–16.8) |          18.3 (17.8–19.2) |
+
+**The condition holds.** With the check in, `snapshot.task` stays below
+`snapshot.afterWrite` on both engines: about 1/375 of it on Bun and 1/80 on
+Node. **The stated cost of the development path** is about 320 nanoseconds
+on Bun and 610 on Node for each store, each task, in which a cached snapshot
+is asked for: the read of the environment, the comparison of the store's own
+fields, and the microtask that clears the mark. The snapshot ratio of
+`CONSTRAINTS.md` stays inside its limit: 3.2 against 10 on Bun, 0.82
+against 1.8 on Node (2.5 and 0.67 without the check).

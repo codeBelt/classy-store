@@ -301,6 +301,7 @@ so the first column of both tables holds the commit's subject.
 | feat(core): add the base class ClassyStore                                                                       | `.`             |          5,306 |      5,413 |
 | feat(vue): build the snapshot at the read, subscribe to nothing on the server, and return a read-only ref        | `./vue`         |            346 |        353 |
 | feat(angular): build the snapshot at the read, update in untracked(), take an injector, check the context itself | `./angular`     |            349 |        356 |
+| feat(snapshot): report a lost write once, in development only                                                    | `.`             |          5,321 |      5,428 |
 
 ## Changes to the tooling
 

@@ -314,7 +314,8 @@ export function snapshot<T extends object>(proxyStore: T): Snapshot<T>;
     object has changed without a write through the store, the library logs it
     once with `[lost-write]` and the field's name, with `console.warn`. The
     comparison runs at most once per task for a store [D35, D36]. This check
-    ships in 1.0 only if it meets the condition of section 8 [D36].
+    ships in 1.0 only if it meets the condition of section 8 [D36]. It met
+    it in stage 4 (T-56); record 0036 holds the figures.
 
 **Errors**
 
@@ -333,7 +334,7 @@ export function snapshot<T extends object>(proxyStore: T): Snapshot<T>;
   memoization is kept [D10].
 - A getter that writes throws on a snapshot, where the write was dropped
   [D10].
-- The development-only `lost-write` report, if it lands [D36].
+- The development-only `lost-write` report, which landed [D36].
 
 #### `subscribe(store, callback, options?)`
 

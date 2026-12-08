@@ -4,6 +4,7 @@ import {
   enterSnapshotGetter,
   getInternal,
   getterCycleError,
+  identityOf,
   leaveSnapshotGetter,
   registerSnapshot,
   snapshotNode,
@@ -12,6 +13,10 @@ import {
 import type {StoreInternal} from '../core/ownership';
 import type {Snapshot} from '../types';
 import {mapOwnArrayElements} from '../utils/internal/internal';
+
+// The one global of Node read here, typed locally: a program without Node's
+// types compiles this file too.
+declare const process: {env: {NODE_ENV?: string}} | undefined;
 
 // ── Caches ────────────────────────────────────────────────────────────────────
 
@@ -486,7 +491,61 @@ function createSnapshotRecursive<T extends object>(
 export function snapshot<T extends object>(proxyStore: T): Snapshot<T> {
   const internal = getInternal(proxyStore);
   // Cache hit: version unchanged → return the same frozen snapshot reference.
-  return (cachedSnapshot(internal) ?? buildSnapshot(internal)) as Snapshot<T>;
+  const cached = cachedSnapshot(internal);
+  if (!cached) return buildSnapshot(internal) as Snapshot<T>;
+  // In development, once per task for a store (decision 36).
+  if (
+    !checkedStores.has(internal) &&
+    typeof process !== 'undefined' &&
+    process.env.NODE_ENV !== 'production'
+  ) {
+    reportLostWrite(internal, cached);
+  }
+  return cached as Snapshot<T>;
+}
+
+// ── The development-only report of a lost write (decision 36) ─────────────────
+
+/** The stores compared in this task; a microtask empties it. */
+const checkedStores = new Set<StoreInternal>();
+
+/** Raw objects already reported, so one mistake is one report. */
+const reportedTargets = new WeakSet<object>();
+
+function forgetCheckedStores(): void {
+  checkedStores.clear();
+}
+
+/**
+ * A cached snapshot stands while its node's version does. A field of the raw
+ * object that no longer matches it was written around the store: by an arrow
+ * function or a bound method that holds the raw instance, by a timer the
+ * constructor started, or through a reference to the raw object. Nobody was
+ * told. A child is compared by identity, and an array by its length too; a
+ * write further down is not seen.
+ */
+function reportLostWrite(internal: StoreInternal, snap: object): void {
+  if (!checkedStores.size) queueMicrotask(forgetCheckedStores);
+  checkedStores.add(internal);
+  const target = internal.target;
+  if (Array.isArray(target) || reportedTargets.has(target)) return;
+  for (const key of Reflect.ownKeys(target)) {
+    // An own accessor has no value, here or on the snapshot, which installs
+    // it too: it compares equal. A key of an ordinary object has a descriptor.
+    const now = (
+      Object.getOwnPropertyDescriptor(target, key) as PropertyDescriptor
+    ).value;
+    const then = Object.getOwnPropertyDescriptor(snap, key)?.value;
+    if (
+      Object.is(identityOf(now), identityOf(then)) &&
+      !(Array.isArray(now) && now.length !== then.length)
+    ) {
+      continue;
+    }
+    reportedTargets.add(target);
+    console.warn(codedMessage('lost-write', String(key)));
+    return;
+  }
 }
 
 /**

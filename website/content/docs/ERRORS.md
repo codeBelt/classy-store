@@ -237,6 +237,31 @@ Call `rehydrate()` first, or wait for `handle.hydrated`. Edits made before
 the read are kept in the store and saved after it. `clear()` works at any
 time.
 
+## `lost-write`
+
+Logged once with `console.warn`, in development only: where `process` exists
+and `process.env.NODE_ENV` is not `'production'`. A snapshot was asked for,
+and a field of the object behind the store had changed without a write
+through the store, so no subscriber was told and the snapshot does not show
+the change. The text is the field. It is logged once for each object, and
+the fields are compared at most once per task for a store.
+
+The write went around the store. The usual causes:
+
+- An arrow function in a class field, such as `increment = () => {
+  this.count++; }`. Its `this` is the object, not the store.
+- A method bound in the constructor, such as
+  `this.save = this.save.bind(this)`, for the same reason.
+- A timer or a callback that the constructor started, which holds `this`.
+- A reference to the object you passed to `createClassyStore()`, kept and
+  written to.
+
+Write the function as a method, extend `ClassyStore`, or write through the
+store. Only the store's own fields are compared, and an array by its length:
+a write further down, such as `this.rows[0].done = true` from an arrow
+function, is not reported, and a store whose root is an array is not
+compared.
+
 ## What 1.0 does not catch
 
 These mistakes are silent in 1.0. Each one is described in the guides; a

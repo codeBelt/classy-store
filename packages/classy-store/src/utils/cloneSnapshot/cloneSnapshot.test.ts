@@ -148,6 +148,7 @@ describe('cloneSnapshotValue', () => {
     clone.name = 'Alicia';
 
     expect(clone).toBeInstanceOf(Profile);
+    expect(Object.getPrototypeOf(clone)).toBe(Profile.prototype);
     expect(clone.greeting).toBe('Hello, Alicia');
     expect(previous.greeting).toBe('Hello, Alice');
   });
