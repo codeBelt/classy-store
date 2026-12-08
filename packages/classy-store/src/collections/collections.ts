@@ -72,12 +72,17 @@ function assertWritable(collection: object, method: string): void {
 
 // ── Lookup ────────────────────────────────────────────────────────────────────
 
+/** A member as a collection keeps it: `-0` is `0`, as in a native `Map` and `Set`. */
+function zeroed<T>(member: T): T {
+  return (member === 0 ? 0 : member) as T;
+}
+
 /**
  * Find a key (map) or value (set) in a backing array.
  *
  * Members are compared by identity, so an object matches whether it is given
  * raw, as a store proxy, or as a snapshot of the same object; primitives use
- * `Object.is`. Live state and plain snapshots are scanned on the raw array,
+ * `Object.is`, and the methods keep `-0` as `0`. Live state and plain snapshots are scanned on the raw array,
  * with no proxy work per entry. A tracked read in a React component still goes
  * entry by entry through its proxy, so that the component records what it
  * compared.
@@ -87,7 +92,7 @@ function indexOfMember(
   member: unknown,
   keyed: boolean,
 ): number {
-  const wanted = identityOf(member);
+  const wanted = zeroed(identityOf(member));
   const source = isTrackingProxy(backing) ? backing : unwrap(backing);
   for (let index = 0; index < source.length; index++) {
     const entry = source[index];
@@ -122,18 +127,21 @@ export class ReactiveMap<K, V> {
   /** @internal Backing storage — proxied by store(). */
   _entries: [K, V][] = [];
 
-  /** Deduplicates initial entries by key (last value wins, matching native `Map`). */
+  /**
+   * Deduplicates initial entries by key as `set` does: the first key stays and
+   * the last value wins, matching native `Map`.
+   */
   constructor(initial?: Iterable<[K, V]>) {
     if (initial) {
-      // Track key → index for O(1) dedupe instead of O(n) linear scan.
-      const indexByKey = new Map<K, number>();
+      // Identity → index for O(1) dedupe; a native `Map` reads `-0` as `0`.
+      const indexByKey = new Map<unknown, number>();
       for (const [k, v] of initial) {
-        const existing = indexByKey.get(k);
+        const existing = indexByKey.get(identityOf(k));
         if (existing !== undefined) {
-          this._entries[existing] = [k, v];
+          this._entries[existing][1] = v;
         } else {
-          indexByKey.set(k, this._entries.length);
-          this._entries.push([k, v]);
+          indexByKey.set(identityOf(k), this._entries.length);
+          this._entries.push([zeroed(k), v]);
         }
       }
     }
@@ -165,7 +173,7 @@ export class ReactiveMap<K, V> {
     if (index !== -1) {
       entries[index][1] = value;
     } else {
-      entries.push([key, value]);
+      entries.push([zeroed(key), value]);
     }
     return this;
   }
@@ -280,15 +288,15 @@ export class ReactiveSet<T> {
   /** @internal Backing storage — proxied by store(). */
   _items: T[] = [];
 
-  /** Deduplicates initial values using `Object.is` comparison. */
+  /** Deduplicates initial values by identity, as `add` does. */
   constructor(initial?: Iterable<T>) {
     if (initial) {
-      // Use a Set for O(1) dedupe (Set uses SameValueZero — NaN-aware, like Object.is for our purposes).
-      const seen = new Set<T>();
+      // A native Set for O(1) dedupe; it reads `-0` as `0`.
+      const seen = new Set<unknown>();
       for (const v of initial) {
-        if (!seen.has(v)) {
-          seen.add(v);
-          this._items.push(v);
+        if (!seen.has(identityOf(v))) {
+          seen.add(identityOf(v));
+          this._items.push(zeroed(v));
         }
       }
     }
@@ -308,7 +316,7 @@ export class ReactiveSet<T> {
   add(value: T): this {
     assertWritable(this, 'add');
     if (!this.has(value)) {
-      this._items.push(value);
+      this._items.push(zeroed(value));
     }
     return this;
   }

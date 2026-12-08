@@ -182,8 +182,10 @@ describe('core — findings of the differential test', () => {
   });
 
   describe('reactive collections', () => {
-    // FINDING: +0 and -0 are two members of a reactive collection when added with `add` or `set`, and one when given to the constructor. Expected: one member, as in a native `Set` or `Map`.
-    test('+0 and -0 are two members when added and one when constructed', () => {
+    // Fixed in 1.0 (decision 42): +0 and -0 are one member of a reactive
+    // collection, whether added with `add` or `set` or given to the
+    // constructor, as in a native `Set` or `Map`.
+    test('+0 and -0 are one member when added and when constructed', () => {
       const store = createClassyStore({
         set: reactiveSet<number>([0]),
         map: reactiveMap<number, string>([[0, 'first']]),
@@ -192,9 +194,9 @@ describe('core — findings of the differential test', () => {
       store.set.add(-0);
       store.map.set(-0, 'second');
 
-      expect(store.set.size).toBe(2);
-      expect(store.map.size).toBe(2);
-      expect(store.map.get(0)).toBe('first');
+      expect(store.set.size).toBe(1);
+      expect(store.map.size).toBe(1);
+      expect(store.map.get(0)).toBe('second');
       expect(new Set([0]).add(-0).size).toBe(1);
 
       expect(reactiveSet([0, -0]).size).toBe(1);
@@ -206,8 +208,9 @@ describe('core — findings of the differential test', () => {
       ).toBe(1);
     });
 
-    // FINDING: a collection built from one object in two forms, raw and as its store proxy, holds it twice. Expected: once, which is what `add` and `set` give.
-    test('a collection constructed from a row and its proxy holds the row twice', () => {
+    // Fixed in 1.0 (decision 42): a collection built from one object in two
+    // forms, raw and as its store proxy, holds it once, as `add` and `set` do.
+    test('a collection constructed from a row and its proxy holds the row once', () => {
       const raw: Row = {id: 1, v: 1};
       const store = createClassyStore({
         rows: [raw],
@@ -222,11 +225,11 @@ describe('core — findings of the differential test', () => {
         [proxy, 2],
       ]);
 
-      expect(store.picked.size).toBe(2);
-      expect(store.notes.size).toBe(2);
-      expect(store.notes.get(proxy)).toBe(1);
+      expect(store.picked.size).toBe(1);
+      expect(store.notes.size).toBe(1);
+      expect(store.notes.get(proxy)).toBe(2);
       expect(store.picked.delete(raw)).toBe(true);
-      expect(store.picked.has(raw)).toBe(true);
+      expect(store.picked.has(raw)).toBe(false);
 
       store.picked = reactiveSet<Row>();
       store.picked.add(raw);

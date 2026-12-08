@@ -41,6 +41,7 @@ Release 1.0.0, the first stable version. The public API and its behavior are now
 - The store keeps your objects in your objects, never its proxies, so a store placed in another by the object it was made from stays connected, and an object inside a container frozen through the store stays reactive.
 - Reading an object below a container that has left the store no longer hangs. A subscription on an object that left the store lasts while you hold the store, the object or the unsubscribe function.
 - Reactive collections compare keys and values by identity, so a plain object works as a key whether it is given raw, as a store proxy or as a snapshot. Lookups scan the raw backing array.
+- A reactive collection has one membership rule: `-0` and `0` are one key, kept as `0` as in a native `Map` and `Set`, and a collection constructed from a raw object and its proxy holds it once. A map built from entries with a repeated key keeps the first key and the last value, as `set` does.
 - `batch(run)` is exported to group direct writes made outside a store method into one synchronous notification.
 - `PROXYABLE` is exported so a class can opt into nested reactivity with `static [PROXYABLE] = true`.
 - The package declares `engines.node >= 22` and exports `./package.json`.

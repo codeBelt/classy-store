@@ -784,10 +784,8 @@ const MAP_KEYS = ['p', 'q', 'r', 's'];
 const FIELD_NUMBERS = [0, 1, 2, 3, -0, Number.NaN];
 // No NaN in the number list: a comparator has no consistent answer for it.
 const LIST_NUMBERS = [0, 1, 2, 3, 5, -0];
-// FINDING: "+0 and -0 are two members of a reactive collection", pinned in
-// core.fuzz.findings.test.ts. A native `Set` holds them as one, so -0 is left
-// out of the members.
-const TAGS: Tag[] = [1, 2, 3, 'x', 'y', Number.NaN];
+// +0 and -0 are one member, as in the native `Set` of the mirror (decision 42).
+const TAGS: Tag[] = [0, -0, 1, 2, 3, 'x', 'y', Number.NaN];
 const ORDERS: [string, (x: Row, y: Row) => number][] = [
   ['v, descending', (x, y) => y.v - x.v],
   ['v', (x, y) => x.v - y.v],

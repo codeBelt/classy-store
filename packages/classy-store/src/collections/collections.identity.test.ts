@@ -201,3 +201,85 @@ describe('reactive collections — tracked reads in a component', () => {
     expect(isChanged(before, after, affected)).toBe(true);
   });
 });
+
+describe('reactive collections — one membership rule (decision 42)', () => {
+  test('-0 and 0 are one key of a map in set, get, has, delete and iteration', () => {
+    const store = createClassyStore({map: reactiveMap<number, string>()});
+
+    store.map.set(-0, 'first');
+    expect(Object.is([...store.map.keys()][0], 0)).toBe(true);
+    store.map.set(0, 'second');
+    expect(store.map.size).toBe(1);
+    expect(store.map.get(-0)).toBe('second');
+    expect(store.map.has(0)).toBe(true);
+    expect(snapshot(store).map.get(-0)).toBe('second');
+    expect(store.map.delete(-0)).toBe(true);
+    expect(store.map.size).toBe(0);
+  });
+
+  test('-0 and 0 are one member of a set in add, has, delete and iteration', () => {
+    const store = createClassyStore({set: reactiveSet<number>()});
+
+    store.set.add(-0);
+    store.set.add(0);
+    expect(store.set.size).toBe(1);
+    expect(Object.is([...store.set][0], 0)).toBe(true);
+    expect(store.set.has(-0)).toBe(true);
+    expect(snapshot(store).set.has(0)).toBe(true);
+    expect(store.set.delete(0)).toBe(true);
+    expect(store.set.has(-0)).toBe(false);
+  });
+
+  test('a constructor reads -0 as 0, as a native Map and Set do', () => {
+    const map = reactiveMap([
+      [-0, 'first'],
+      [0, 'second'],
+    ]);
+    const set = reactiveSet([-0, 0]);
+
+    expect(map.size).toBe(1);
+    expect(Object.is([...map.keys()][0], 0)).toBe(true);
+    expect(map.get(-0)).toBe('second');
+    expect(set.size).toBe(1);
+    expect(Object.is([...set][0], 0)).toBe(true);
+  });
+
+  test('a constructor given an object and its proxy holds it once', () => {
+    const raw: User = {id: 1, name: 'Ada'};
+    const store = createClassyStore({users: [raw]});
+    const proxy = store.users[0];
+
+    const set = reactiveSet([raw, proxy]);
+    const map = reactiveMap<User, string>([
+      [proxy, 'first'],
+      [raw, 'second'],
+    ]);
+
+    expect(set.size).toBe(1);
+    expect(set.has(raw)).toBe(true);
+    expect(map.size).toBe(1);
+    // The first key stays and the last value wins, as in a native `Map`.
+    expect([...map.keys()][0]).toBe(proxy);
+    expect(map.get(raw)).toBe('second');
+  });
+
+  test('a second snapshot of one object is the same member, so add() changes nothing', () => {
+    const store = createClassyStore({
+      users: [{id: 1, name: 'Ada'}] as User[],
+      seen: reactiveSet<User>(),
+    });
+    const first = snapshot(store).users[0] as User;
+    store.users[0].name = 'Grace';
+    const second = snapshot(store).users[0] as User;
+    expect(second).not.toBe(first);
+
+    store.seen.add(first);
+    const listener = mock(() => {});
+    subscribe(store, listener, {sync: true});
+    store.seen.add(second);
+
+    expect(store.seen.size).toBe(1);
+    expect([...store.seen][0]).toBe(first);
+    expect(listener).not.toHaveBeenCalled();
+  });
+});
