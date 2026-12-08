@@ -1,3 +1,10 @@
+import type {
+  ReactiveMap,
+  ReactiveMapSnapshot,
+  ReactiveSet,
+  ReactiveSetSnapshot,
+} from './collections/collections';
+
 /**
  * Primitive types that should not be proxied or snapshot-cloned.
  * Used by `Snapshot<T>` to identify leaf types that pass through unchanged.
@@ -33,15 +40,19 @@ type SnapshotLeaf =
 
 /**
  * Recursively converts an object type to a deeply readonly version.
- * Leaf types (primitives, Date, Map, etc.) pass through unchanged.
+ * Leaf types (primitives, Date, Map, etc.) pass through unchanged. The mapped
+ * type keeps an array an array and a tuple a tuple. A reactive collection, or
+ * a subclass of one, becomes its snapshot type, which has no mutators.
  */
 export type Snapshot<T> = T extends SnapshotLeaf
   ? T
-  : T extends Array<infer U>
-    ? ReadonlyArray<Snapshot<U>>
-    : T extends object
-      ? {readonly [K in keyof T]: Snapshot<T[K]>}
-      : T;
+  : T extends ReactiveMap<infer K, infer V>
+    ? ReactiveMapSnapshot<K, V>
+    : T extends ReactiveSet<infer V>
+      ? ReactiveSetSnapshot<V>
+      : T extends object
+        ? {readonly [K in keyof T]: Snapshot<T[K]>}
+        : T;
 
 /** Options that control how store subscribers are notified. */
 export type SubscribeOptions = {

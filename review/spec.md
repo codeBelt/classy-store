@@ -575,7 +575,7 @@ export function reactiveSet<T>(initial?: Iterable<T>): ReactiveSet<T>;
 **Errors**
 
 - `[frozen-collection]`, `TypeError`, thrown by a mutator on a frozen
-  collection.
+  collection. Facts: the method.
 
 **Changed from 0.11**
 

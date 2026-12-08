@@ -37,7 +37,7 @@ Import from the entry that owns the API. Core, collections, and utilities do not
 | `@codebelt/classy-store`              | `createClassyStore`, `snapshot`, `subscribe`, `batch`, `shallowEqual`, `PROXYABLE`           | `Snapshot`, `SubscribeOptions`                                                                                                                                                                                             |
 | `@codebelt/classy-store/react`        | `useClassyStore`, `useLocalStore`, `createStoreHook`, `useHistoryStatus`, `usePersistStatus` | `UseClassyStoreSelectorOptions`                                                                                                                                                                                            |
 | `@codebelt/classy-store/react/server` | `prepareStoreForHydration`                                                                   | —                                                                                                                                                                                                                          |
-| `@codebelt/classy-store/collections`  | `reactiveMap`, `reactiveSet`                                                                 | `ReactiveMap`, `ReactiveSet`                                                                                                                                                                                               |
+| `@codebelt/classy-store/collections`  | `reactiveMap`, `reactiveSet`                                                                 | `ReactiveMap`, `ReactiveSet`, `ReactiveMapSnapshot`, `ReactiveSetSnapshot`                                                                                                                                                 |
 | `@codebelt/classy-store/utils`        | `persist`, `withHistory`, `subscribeKey`, `devtools`                                         | `PersistOptions`, `PersistHandle`, `PersistStatus`, `PersistOperation`, `PropertyTransform`, `StorageAdapter`, `HistoryOptions`, `HistoryHandle`, `HistoryStatus`, `DevtoolsOptions`, `DevtoolsHandle`, `SubscribeOptions` |
 | `@codebelt/classy-store/vue`          | `useClassyStore`                                                                             | —                                                                                                                                                                                                                          |
 | `@codebelt/classy-store/svelte`       | `toSvelteStore`                                                                              | `ClassyReadable`                                                                                                                                                                                                           |
@@ -496,14 +496,30 @@ Supports: `.add()`, `.has()`, `.delete()`, `.clear()`, `.size`, `.keys()`, `.val
 
 ### `Snapshot<T>`
 
-TypeScript utility type that marks object properties readonly and maps mutable arrays to readonly arrays. Primitive and function types, dates, regular expressions, errors, native maps and sets, weak collections, and promises pass through unchanged. Other class types receive readonly properties even when their instances remain opaque at runtime. Methods keep their signatures. Call mutating methods on the live store. See the runtime [snapshot semantics](#snapshotstore).
+TypeScript utility type that marks object properties readonly and maps mutable arrays to readonly arrays. A tuple stays a tuple: `Snapshot<[string, number]>` is `readonly [string, number]`, with its optional and rest elements. Primitive and function types, dates, regular expressions, errors, native maps and sets, weak collections, and promises pass through unchanged. Other class types receive readonly properties even when their instances remain opaque at runtime. Methods keep their signatures, except on a reactive collection: `Snapshot<ReactiveMap<K, V>>` is [`ReactiveMapSnapshot<K, V>`](#reactivemapsnapshotk-v-and-reactivesetsnapshott) and `Snapshot<ReactiveSet<T>>` is `ReactiveSetSnapshot<T>`, which have no mutators. Call mutating methods on the live store. See the runtime [snapshot semantics](#snapshotstore).
 
 ```typescript
 import type {Snapshot} from '@codebelt/classy-store';
 
 type MyStoreSnap = Snapshot<MyStore>;
-// All properties are readonly, arrays become ReadonlyArray, etc.
+// All properties are readonly, arrays become ReadonlyArray, tuples stay tuples.
 ```
+
+### `ReactiveMapSnapshot<K, V>` and `ReactiveSetSnapshot<T>`
+
+The snapshot types of a reactive collection, exported as types from `@codebelt/classy-store/collections`. They have `size`, the queries (`get` and `has`) and the iterators (`keys`, `values`, `entries`, `forEach`, `for...of`), over snapshots of the members, and no `set`, `add`, `delete` or `clear`. `get` and `has` take a key or a snapshot of it. The backing arrays `_entries` and `_items` are read-only members.
+
+```typescript
+import type {ReactiveMapSnapshot} from '@codebelt/classy-store/collections';
+
+function countDone(todos: ReactiveMapSnapshot<string, {done: boolean}>) {
+  return [...todos.values()].filter((todo) => todo.done).length;
+}
+```
+
+A subclass of a reactive collection works at run time, and its snapshot type is the one of the collection it extends: its own members are not in it.
+
+At run time, `set`, `add`, `delete` and `clear` throw a `TypeError` [`[frozen-collection]`](./ERRORS.md#frozen-collection) when called on a snapshot, through the tracking proxy of the React hook, or on a collection you froze and placed in a store. They throw even when the call would change nothing, and nothing is written.
 
 ## Collections (`@codebelt/classy-store/collections`)
 

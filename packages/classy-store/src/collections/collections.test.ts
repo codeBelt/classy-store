@@ -1,7 +1,14 @@
-import {describe, expect, test} from 'bun:test';
+import {describe, expect, mock, test} from 'bun:test';
+import {createProxy} from 'proxy-compare';
 import {createClassyStore, subscribe} from '../core/core';
+import {TrackedProxyCache} from '../frameworks/react/utils/trackedProxyCache/trackedProxyCache';
 import {snapshot} from '../snapshot/snapshot';
-import {reactiveMap, reactiveSet} from './collections';
+import {
+  ReactiveMap,
+  ReactiveSet,
+  reactiveMap,
+  reactiveSet,
+} from './collections';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -470,5 +477,153 @@ describe('reactiveSet() — edge cases', () => {
 
     expect(keysResult).toEqual(['a', 'b', 'c']);
     expect(valuesResult).toEqual(['a', 'b', 'c']);
+  });
+});
+
+// ── Mutators on a frozen collection (decision 45) ─────────────────────────────
+
+describe('a mutator on a frozen collection', () => {
+  const coded = /^@codebelt\/classy-store \[frozen-collection\]/;
+  /** The whole message: the code, and the method as its fact. */
+  const codedFor = (method: string) =>
+    new RegExp(`^@codebelt/classy-store \\[frozen-collection\\]: ${method}$`);
+
+  function frozenPair() {
+    const store = createClassyStore({
+      todos: reactiveMap<string, {done: boolean}>([['first', {done: false}]]),
+      tags: reactiveSet<string>(['urgent']),
+    });
+    return {store, snap: snapshot(store)};
+  }
+
+  /** Call a mutator that the snapshot type leaves out, as plain JavaScript would. */
+  function call(target: object, method: string, ...args: unknown[]): unknown {
+    return (target as Record<string, (...rest: unknown[]) => unknown>)[method](
+      ...args,
+    );
+  }
+
+  test.each([
+    ['todos', 'set', ['second', {done: true}]],
+    ['todos', 'delete', ['first']],
+    ['todos', 'delete', ['missing']],
+    ['todos', 'clear', []],
+    ['tags', 'add', ['later']],
+    ['tags', 'add', ['urgent']],
+    ['tags', 'delete', ['urgent']],
+    ['tags', 'delete', ['missing']],
+    ['tags', 'clear', []],
+  ] as const)(
+    '%s.%s(%j) on a snapshot throws the coded TypeError and changes nothing',
+    (field, method, args) => {
+      const {store, snap} = frozenPair();
+      const collection = snap[field];
+      const before = [...collection];
+
+      expect(() => call(collection, method, ...args)).toThrow(TypeError);
+      expect(() => call(collection, method, ...args)).toThrow(codedFor(method));
+      expect([...collection]).toEqual(before);
+      expect(snapshot(store)).toBe(snap);
+    },
+  );
+
+  test.each([
+    ['todos', 'set', ['second', {done: true}]],
+    ['todos', 'delete', ['missing']],
+    ['todos', 'clear', []],
+    ['tags', 'add', ['urgent']],
+    ['tags', 'delete', ['urgent']],
+    ['tags', 'clear', []],
+  ] as const)(
+    '%s.%s(%j) through a tracking proxy of a snapshot throws the coded TypeError',
+    (field, method, args) => {
+      const {store, snap} = frozenPair();
+      const tracked = createProxy(snap, new WeakMap(), new TrackedProxyCache());
+
+      expect(() => call(tracked[field], method, ...args)).toThrow(
+        codedFor(method),
+      );
+      expect(snapshot(store)).toBe(snap);
+    },
+  );
+
+  test('throws whichever object of the prototype chain the mutator is read from', () => {
+    const {snap} = frozenPair();
+    const tags = Object.create(snap.tags) as ReactiveSet<string>;
+
+    expect(() =>
+      ReactiveMap.prototype.set.call(snap.todos as never, 'x', {done: true}),
+    ).toThrow(coded);
+    expect(() =>
+      ReactiveSet.prototype.add.call(snap.tags as never, 'x'),
+    ).toThrow(coded);
+    expect(() => Object.freeze(tags).add('x')).toThrow(coded);
+  });
+
+  test('add() on a set its owner froze and placed in a store throws, and nothing is written or heard', async () => {
+    const tags = Object.freeze(reactiveSet<string>(['urgent']));
+    const store = createClassyStore({tags});
+    const heard = mock(() => {});
+    subscribe(store, heard);
+    subscribe(store, heard, {sync: true});
+
+    expect(() => store.tags.add('later')).toThrow(TypeError);
+    expect(() => store.tags.add('later')).toThrow(coded);
+    expect(() => store.tags.delete('urgent')).toThrow(coded);
+    expect(() => store.tags.clear()).toThrow(coded);
+    await flush();
+
+    expect(tags._items).toEqual(['urgent']);
+    expect(store.tags.has('later')).toBe(false);
+    expect(heard).not.toHaveBeenCalled();
+  });
+
+  test('set() on a map its owner froze and placed in a store throws, and nothing is written', () => {
+    const todos = Object.freeze(reactiveMap<string, number>([['a', 1]]));
+    const store = createClassyStore({todos});
+
+    expect(() => store.todos.set('a', 2)).toThrow(coded);
+    expect(() => store.todos.set('b', 2)).toThrow(coded);
+    expect(() => store.todos.delete('a')).toThrow(coded);
+    expect(() => store.todos.clear()).toThrow(coded);
+    expect(todos._entries).toEqual([['a', 1]]);
+  });
+
+  test('a frozen collection outside a store throws the same error', () => {
+    expect(() => Object.freeze(reactiveSet<number>()).add(1)).toThrow(coded);
+    expect(() =>
+      Object.freeze(reactiveMap<string, number>()).set('a', 1),
+    ).toThrow(coded);
+  });
+
+  test('a collection whose instance is sealed or not extensible still takes writes', () => {
+    const sealed = Object.seal(reactiveSet<number>());
+    const closed = Object.preventExtensions(reactiveMap<string, number>());
+
+    sealed.add(1);
+    closed.set('a', 1);
+    expect([...sealed]).toEqual([1]);
+    expect(closed.get('a')).toBe(1);
+  });
+
+  test('every mutator still works on the live store, and the store hears it', async () => {
+    const {store} = frozenPair();
+    const heard = mock(() => {});
+    subscribe(store, heard);
+
+    store.todos.set('second', {done: true});
+    store.todos.delete('first');
+    store.tags.add('later');
+    store.tags.delete('urgent');
+    await flush();
+
+    expect([...store.todos.keys()]).toEqual(['second']);
+    expect([...store.tags]).toEqual(['later']);
+    expect(heard).toHaveBeenCalledTimes(1);
+
+    store.todos.clear();
+    store.tags.clear();
+    expect(store.todos.size).toBe(0);
+    expect(store.tags.size).toBe(0);
   });
 });

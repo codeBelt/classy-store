@@ -1,5 +1,74 @@
-import {identityOf, isTrackingProxy, unwrap} from '../storeRuntime';
+import {
+  codedMessage,
+  identityOf,
+  isTrackingProxy,
+  unwrap,
+} from '../storeRuntime';
+import type {Snapshot} from '../types';
 import {PROXYABLE} from '../utils/internal/internal';
+
+// ── Snapshot types ────────────────────────────────────────────────────────────
+
+/**
+ * What `snapshot()` gives for a `ReactiveMap`: its queries and iterators over
+ * snapshots of its members, and no mutator. A lookup takes a key or a
+ * snapshot of it.
+ */
+export type ReactiveMapSnapshot<K, V> = {
+  /** Backing storage. Read it through the queries where you can. */
+  readonly _entries: readonly (readonly [Snapshot<K>, Snapshot<V>])[];
+  readonly size: number;
+  get(key: K | Snapshot<K>): Snapshot<V> | undefined;
+  has(key: K | Snapshot<K>): boolean;
+  keys(): IterableIterator<Snapshot<K>>;
+  values(): IterableIterator<Snapshot<V>>;
+  entries(): IterableIterator<[Snapshot<K>, Snapshot<V>]>;
+  forEach(
+    callback: (
+      value: Snapshot<V>,
+      key: Snapshot<K>,
+      map: ReactiveMapSnapshot<K, V>,
+    ) => void,
+  ): void;
+  [Symbol.iterator](): IterableIterator<[Snapshot<K>, Snapshot<V>]>;
+};
+
+/**
+ * What `snapshot()` gives for a `ReactiveSet`: its queries and iterators over
+ * snapshots of its members, and no mutator. A lookup takes a value or a
+ * snapshot of it.
+ */
+export type ReactiveSetSnapshot<T> = {
+  /** Backing storage. Read it through the queries where you can. */
+  readonly _items: readonly Snapshot<T>[];
+  readonly size: number;
+  has(value: T | Snapshot<T>): boolean;
+  keys(): IterableIterator<Snapshot<T>>;
+  values(): IterableIterator<Snapshot<T>>;
+  entries(): IterableIterator<[Snapshot<T>, Snapshot<T>]>;
+  forEach(
+    callback: (
+      value: Snapshot<T>,
+      key: Snapshot<T>,
+      set: ReactiveSetSnapshot<T>,
+    ) => void,
+  ): void;
+  [Symbol.iterator](): IterableIterator<Snapshot<T>>;
+};
+
+/**
+ * Refuse a write to a frozen collection: a snapshot, a tracked read of one, or
+ * a collection its owner froze. The last is kept by reference in a store and
+ * its backing array is not frozen, so without this a write would land in it
+ * and no subscriber would hear. The check reads the object the method was
+ * called on, so it holds whichever prototype supplies the method; `unwrap`
+ * sees through a store proxy and the React hook's tracking proxy.
+ */
+function assertWritable(collection: object, method: string): void {
+  if (Object.isFrozen(unwrap(collection))) {
+    throw new TypeError(codedMessage('frozen-collection', method));
+  }
+}
 
 // ── Lookup ────────────────────────────────────────────────────────────────────
 
@@ -90,6 +159,7 @@ export class ReactiveMap<K, V> {
 
   /** Sets `key` to `value`. Keeps the existing key and position if present, appends otherwise. */
   set(key: K, value: V): this {
+    assertWritable(this, 'set');
     const entries = this._entries;
     const index = indexOfMember(entries, key, true);
     if (index !== -1) {
@@ -102,6 +172,7 @@ export class ReactiveMap<K, V> {
 
   /** Removes the entry for `key`. Returns `true` if found. */
   delete(key: K): boolean {
+    assertWritable(this, 'delete');
     const entries = this._entries;
     const index = indexOfMember(entries, key, true);
     if (index === -1) return false;
@@ -111,6 +182,7 @@ export class ReactiveMap<K, V> {
 
   /** Removes all entries. Uses splice to trigger proxy notification. */
   clear(): void {
+    assertWritable(this, 'clear');
     this._entries.splice(0, this._entries.length);
   }
 
@@ -234,6 +306,7 @@ export class ReactiveSet<T> {
 
   /** Adds `value` if not already present (no-op for duplicates). */
   add(value: T): this {
+    assertWritable(this, 'add');
     if (!this.has(value)) {
       this._items.push(value);
     }
@@ -242,6 +315,7 @@ export class ReactiveSet<T> {
 
   /** Removes `value`. Returns `true` if found. */
   delete(value: T): boolean {
+    assertWritable(this, 'delete');
     const items = this._items;
     const index = indexOfMember(items, value, false);
     if (index === -1) return false;
@@ -251,6 +325,7 @@ export class ReactiveSet<T> {
 
   /** Removes all items. Uses splice to trigger proxy notification. */
   clear(): void {
+    assertWritable(this, 'clear');
     this._items.splice(0, this._items.length);
   }
 

@@ -23,6 +23,9 @@ arrays internally and expose Map-like and Set-like methods. They are not native
 - Primitive members use `Object.is`, which distinguishes `0` and `-0`. Initial iterables are deduplicated with native `Map`/`Set` semantics, which treat those two values as equal. Avoid depending on signed-zero keys.
 - Iterators copy the entry/value list when created. Later additions and removals do not change that list; referenced objects can still change. This differs from native live iterators.
 - Both collections expose `size`, `has`, `delete`, `clear`, `keys`, `values`, `entries`, `forEach`, and iteration with `for...of`. The map also exposes `get` and `set`. The set exposes `add`.
+- A snapshot of a collection is read-only. Its type, `ReactiveMapSnapshot<K, V>` or `ReactiveSetSnapshot<T>`, has the queries and iterators and no `set`, `add`, `delete` or `clear`. Called anyway, on a snapshot, through a component's tracked read or on a collection you froze yourself, a mutator throws a `TypeError` [`[frozen-collection]`](./ERRORS.md#frozen-collection), even when it would change nothing. Change the collection in the store.
+- `snap.size` reads as on the live collection, but `size` is a getter of the class, so it is not in `Object.keys` or the JSON of a snapshot, which hold the backing array only.
+- The backing arrays `_entries` and `_items` are public, and read-only in the snapshot types. Writing to them directly on a live collection is unspecified and may change in a minor release: use the methods.
 
 ## Reactive updates
 
@@ -49,8 +52,9 @@ store data. Select an existing snapshot property or a primitive such as `.size`;
 if a selector creates a new array, consider `shallowEqual` where its one-level
 comparison matches your needs.
 
-`ReactiveMap` and `ReactiveSet` are public types from the collections entry.
-Construct values with the factory functions.
+`ReactiveMap` and `ReactiveSet` are public types from the collections entry,
+and so are their snapshot types, `ReactiveMapSnapshot` and
+`ReactiveSetSnapshot`. Construct values with the factory functions.
 
 ## Persisting a ReactiveMap
 

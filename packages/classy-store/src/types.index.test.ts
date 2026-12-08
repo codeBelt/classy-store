@@ -96,10 +96,44 @@ describe('main entry point types', () => {
     }>();
   });
 
-  // FINDING: a tuple matches the array branch of Snapshot, so its positions and length are lost: Snapshot<[string, number]> is readonly (string | number)[], not readonly [string, number].
-  test('Snapshot turns a tuple into a readonly array of the union of its members', () => {
+  test('Snapshot keeps a tuple a readonly tuple, with its positions and length (decision 45)', () => {
     expectTypeOf<Snapshot<{pair: [string, number]}>>().toEqualTypeOf<{
-      readonly pair: readonly (string | number)[];
+      readonly pair: readonly [string, number];
     }>();
+    expectTypeOf<Snapshot<[string, number]>['length']>().toEqualTypeOf<2>();
+    expectTypeOf<
+      '2' extends keyof Snapshot<[string, number]> ? true : false
+    >().toEqualTypeOf<false>();
+    expectTypeOf<Snapshot<[id: string, {done: boolean}]>>().toEqualTypeOf<
+      readonly [id: string, {readonly done: boolean}]
+    >();
+  });
+
+  test('Snapshot keeps the optional and rest elements of a tuple', () => {
+    expectTypeOf<Snapshot<[string, number?]>>().toEqualTypeOf<
+      readonly [string, number?]
+    >();
+    expectTypeOf<Snapshot<[string, ...{id: number}[]]>>().toEqualTypeOf<
+      readonly [string, ...{readonly id: number}[]]
+    >();
+  });
+
+  test('Snapshot of an array of objects is a readonly array of their snapshots', () => {
+    expectTypeOf<Snapshot<{id: number}[]>>().toEqualTypeOf<
+      readonly {readonly id: number}[]
+    >();
+    expectTypeOf<Snapshot<readonly string[]>>().toEqualTypeOf<
+      readonly string[]
+    >();
+  });
+
+  test('a position past the end of a snapshot tuple is a type error', () => {
+    const snap = snapshot(
+      createClassyStore({pair: ['a', 1] as [string, number]}),
+    );
+    expect(snap.pair.length).toBe(2);
+    expect(snap.pair[0]).toBe('a');
+    // @ts-expect-error A tuple snapshot has no third position.
+    expect(snap.pair[2]).toBeUndefined();
   });
 });

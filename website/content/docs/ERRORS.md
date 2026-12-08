@@ -37,6 +37,20 @@ cache work across reads, rely on the getter's own memoization instead of a
 cache field. A write to another store, and building a store inside a getter,
 are allowed.
 
+## `frozen-collection`
+
+`set()`, `add()`, `delete()` or `clear()` was called on a reactive collection
+that is frozen: a collection read from a snapshot, the same read through the
+tracking proxy of the React hook, or a collection you froze with
+`Object.freeze()` and placed in a store. It is a `TypeError`, and the text is
+the method. It is thrown even when the call would change nothing, such as
+`delete()` of a missing key. Nothing is written and no subscriber is told.
+
+Call the method on the collection in the store, for example
+`store.tags.add('urgent')`, not on `snapshot(store).tags` or the value a hook
+returned. A collection you froze yourself stays read-only: replace the field
+with a new collection to change it.
+
 ## `not-a-store`
 
 A function that needs a store was given something else: `snapshot()`,
