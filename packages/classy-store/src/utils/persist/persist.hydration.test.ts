@@ -394,3 +394,129 @@ describe('persist schema versions', () => {
     expect(migrate).toHaveBeenCalledWith({theme: 'dark'}, 0);
   });
 });
+
+describe('when persist() reads (decision 19)', () => {
+  function memoryStorage(initial: string | null) {
+    let saved = initial;
+    return {
+      get saved() {
+        return saved;
+      },
+      getItem: mock(() => saved),
+      setItem: (_name: string, value: string) => {
+        saved = value;
+      },
+      removeItem: () => {
+        saved = null;
+      },
+    };
+  }
+
+  test('a synchronous storage is restored before persist() returns', () => {
+    const storage = memoryStorage(stored({count: 7}));
+    const store = createClassyStore({count: 0});
+    const handle = persist(store, {name: 'counter', storage});
+    handles.push(handle);
+
+    expect(store.count).toBe(7);
+    expect(handle.isHydrated).toBe(true);
+    expect(handle.getSnapshot().isHydrated).toBe(true);
+  });
+
+  test('a storage that returns a promise is restored once hydrated settles', async () => {
+    const slow = slowStorage(stored({count: 7}));
+    const store = createClassyStore({count: 0});
+    const handle = persist(store, {name: 'counter', storage: slow.storage});
+    handles.push(handle);
+
+    expect(store.count).toBe(0);
+    expect(handle.isHydrated).toBe(false);
+
+    slow.release();
+    await handle.hydrated;
+
+    expect(store.count).toBe(7);
+    expect(handle.isHydrated).toBe(true);
+  });
+
+  test('rehydrate() restores a synchronous storage before it returns', async () => {
+    const storage = memoryStorage(stored({count: 7}));
+    const store = createClassyStore({count: 0});
+    const handle = persist(store, {
+      name: 'counter',
+      storage,
+      skipHydration: true,
+    });
+    handles.push(handle);
+    expect(storage.getItem).not.toHaveBeenCalled();
+
+    const done = handle.rehydrate();
+
+    expect(store.count).toBe(7);
+    expect(handle.isHydrated).toBe(true);
+    await done;
+  });
+
+  test('a read asked for while a save is queued waits for it and reads what it wrote', async () => {
+    let saved: string | null = stored({count: 1});
+    const write = deferred<void>();
+    const getItem = mock(() => saved);
+    const store = createClassyStore({count: 0});
+    const handle = persist(store, {
+      name: 'counter',
+      storage: {
+        getItem,
+        setItem: async (_name: string, value: string) => {
+          await write.promise;
+          saved = value;
+        },
+        removeItem: () => {},
+      },
+    });
+    handles.push(handle);
+    expect(store.count).toBe(1);
+
+    store.count = 5;
+    const saving = handle.save();
+    const reading = handle.rehydrate();
+    // The read waits for the save, so storage is not read again yet.
+    expect(getItem).toHaveBeenCalledTimes(1);
+    expect(handle.isHydrated).toBe(true);
+
+    write.resolve();
+    await saving;
+    await reading;
+
+    expect(getItem).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(saved as string).state).toEqual({count: 5});
+    expect(store.count).toBe(5);
+  });
+
+  test('hydrated settles when the store cannot be snapshotted at the start of the read', async () => {
+    let broken = false;
+    const inner = new Proxy(
+      {a: 1},
+      {
+        ownKeys(target) {
+          if (broken) throw new Error('broken');
+          return Reflect.ownKeys(target);
+        },
+      },
+    );
+    const store = createClassyStore({count: 0, inner});
+    broken = true;
+    const storage = memoryStorage(stored({count: 7}));
+    const handle = persist(store, {
+      name: 'counter',
+      storage,
+      properties: ['count'],
+    });
+    handles.push(handle);
+
+    expect(handle.isHydrated).toBe(true);
+    await handle.hydrated;
+
+    await expect(handle.rehydrate()).rejects.toThrow('broken');
+    expect(handle.isHydrated).toBe(true);
+  });
+});

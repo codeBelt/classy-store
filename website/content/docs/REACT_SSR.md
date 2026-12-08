@@ -9,7 +9,7 @@ The [typed context example](./REACT_SCOPING.md) provides a complete provider pat
 
 Import hydration preparation from `@codebelt/classy-store/react/server` in server code and client modules. This entry does not import React hooks. The separate `@codebelt/classy-store/react` hooks entry is marked `use client`. The [Next.js App Router guide](./REACT_NEXT.md) explains where to construct stores and how to cross that boundary with initial data.
 
-Call `prepareStoreForHydration(store)` after initializing the store with the data used to render the page, on both the server and client. It captures that initial snapshot before persistence or other live updates begin. `useClassyStore` and hooks returned by `createStoreHook` read that snapshot during server rendering and client hydration, then read the current live store. React requires the initial server and client data to match. [React's external-store SSR guidance](https://react.dev/reference/react/useSyncExternalStore#adding-support-for-server-rendering)
+Call `prepareStoreForHydration(store)` after initializing the store with the data used to render the page, on both the server and client. It captures that initial snapshot before `persist()` or other live updates begin: on the client, call it before `persist(store)`, because with a synchronous storage `persist()` restores the stored record before it returns. `useClassyStore` and hooks returned by `createStoreHook` read that snapshot during server rendering and client hydration, then read the current live store. React requires the initial server and client data to match. [React's external-store SSR guidance](https://react.dev/reference/react/useSyncExternalStore#adding-support-for-server-rendering)
 
 ## Initialize from request data
 

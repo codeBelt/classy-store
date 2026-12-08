@@ -50,7 +50,10 @@ describe('persist async operation ordering', () => {
         syncTabs: trigger === 'storage',
         debounce,
         storage: {
-          getItem: () => saved,
+          // A synchronous first read would restore inside persist(), before
+          // the subscriber below exists; the initial read is made to wait.
+          getItem: () =>
+            trigger === 'initial' ? Promise.resolve(saved) : saved,
           setItem: (_key, value) => {
             saved = value;
             events.push('write');

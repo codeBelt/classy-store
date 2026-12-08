@@ -54,7 +54,11 @@ const handle = persist(todoStore, {
 });
 ```
 
-With initially empty storage, the first save of the defaults writes this envelope under `todo-store`. Attaching the handle alone only starts a read.
+With a synchronous storage such as `localStorage`, `persist()` restores the stored record before it returns, so the first render already shows the saved state. A storage that returns a promise is restored once its read settles; `await handle.hydrated` waits for it.
+
+Call `persist()` after the store is constructed, never inside a constructor. The field initialisers of a subclass run after the restore and overwrite it, and the next save writes them over the stored record.
+
+With initially empty storage, the first save of the defaults writes this envelope under `todo-store`. Attaching the handle alone only reads.
 
 ```json
 {
@@ -356,8 +360,10 @@ persist(sessionStore, {
 
 Create the store per request or provider from matching initial data. Call
 `prepareStoreForHydration(store)` from `@codebelt/classy-store/react/server`
-before rendering or starting persistence. This preserves the server snapshot
-for boundaries that hydrate after the live store changes.
+before rendering, and on the client before `persist(store)`: with a
+synchronous storage, `persist()` restores the stored record before it
+returns. This preserves the server snapshot for boundaries that hydrate after
+the live store changes.
 
 Attach persistence in a client effect. The effect owns the handle and disposes
 it during cleanup, including Strict Mode replay:
@@ -557,7 +563,7 @@ if (handle.isHydrated) {
 }
 ```
 
-Hydration is asynchronous even with `localStorage`: read results are applied after an `await`, not before `persist()` returns. Async adapters can take longer, and a read waits for earlier writes. With `skipHydration: true`, `hydrated` stays pending until a manual hydration attempt settles; disposal alone does not resolve a never-started attempt. Once `isHydrated` becomes true, later reads do not reset it to false.
+With a synchronous storage such as `localStorage`, the first read is restored before `persist()` returns, and `isHydrated` is already true; `rehydrate()` likewise restores before it returns. Only a storage that returns a promise is awaited, and a read waits for earlier writes of the same handle. `hydrated` settles even when the store cannot be snapshotted at the start of the read. With `skipHydration: true`, `hydrated` stays pending until a manual hydration attempt settles; disposal alone does not resolve a never-started attempt. Once `isHydrated` becomes true, later reads do not reset it to false.
 
 ### Handle operation failures
 

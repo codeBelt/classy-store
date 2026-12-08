@@ -391,18 +391,22 @@ export function persist<T extends object>(
   /** Read from storage and apply to the store. */
   async function hydrateFromStorage(): Promise<void> {
     const request = ++hydrationRequest;
-    // Stored fields are restored over this state. A field edited after this
-    // point keeps its newer local value; every other field is still restored.
-    const baseline = snapshot(proxyStore) as Record<string, unknown>;
     const isCurrent = () => !disposed && request === hydrationRequest;
     reading++;
     try {
-      let raw: string | null;
+      // Stored fields are restored over this state. A field edited after this
+      // point keeps its newer local value; every other field is still restored.
+      const baseline = snapshot(proxyStore) as Record<string, unknown>;
+      let raw: string | null | PromiseLike<string | null>;
       try {
         // A read requested after save()/clear() observes those operations' results.
         if (storageQueue) await storageQueue;
         if (!isCurrent()) return;
-        raw = await storage.getItem(name);
+        // Only a storage that returns a promise is awaited: a synchronous one
+        // is restored before persist() returns, so the first render has it.
+        raw = storage.getItem(name);
+        if (typeof (raw as PromiseLike<unknown> | null)?.then === 'function')
+          raw = await raw;
       } catch (error) {
         if (isCurrent()) fail(error, 'read');
         return;
@@ -417,7 +421,7 @@ export function persist<T extends object>(
         if (debounceTimer !== undefined) saveAfterRead = true;
         let expired: boolean;
         try {
-          expired = applyPersistedState(raw, baseline);
+          expired = applyPersistedState(raw as string, baseline);
         } catch (error) {
           fail(error, 'parse');
         }
@@ -435,6 +439,10 @@ export function persist<T extends object>(
         succeeded();
       }
     } finally {
+      // Settled whatever happened, a store that cannot be snapshotted included.
+      hydratedFlag = true;
+      resolveHydrated();
+      status.update(readStatus());
       reading--;
       // Local edits made during the read are saved together with what it restored.
       if (!reading && saveAfterRead) {
@@ -485,17 +493,6 @@ export function persist<T extends object>(
   // Subscribe to store mutations.
   const unsubscribeFromStore = subscribe(proxyStore, scheduleWrite);
 
-  // Kick off initial hydration (unless skipped).
-  if (!skipHydration) {
-    void hydrateFromStorage()
-      .catch(() => {})
-      .finally(() => {
-        hydratedFlag = true;
-        status.update(readStatus());
-        resolveHydrated();
-      });
-  }
-
   // ── Build handle ───────────────────────────────────────────────────────
 
   function dispose() {
@@ -542,15 +539,13 @@ export function persist<T extends object>(
       assertActive();
       expiredFlag = false;
       status.update(readStatus());
-      try {
-        await hydrateFromStorage();
-      } finally {
-        hydratedFlag = true;
-        resolveHydrated();
-        status.update(readStatus());
-      }
+      await hydrateFromStorage();
     },
   };
+
+  // Read once the handle exists, so a report made during a synchronous first
+  // read can already pass it on. Failures are reported through status and onError.
+  if (!skipHydration) void hydrateFromStorage().catch(() => {});
 
   return handle;
 }
