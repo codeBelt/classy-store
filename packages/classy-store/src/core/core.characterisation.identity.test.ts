@@ -14,8 +14,6 @@ import {batch, createClassyStore, snapshot, subscribe} from '../index';
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 const NOT_A_STORE = '@codebelt/classy-store [not-a-store]';
-const CIRCULAR =
-  '@codebelt/classy-store: circular reference detected in snapshot';
 
 describe('createClassyStore() called again', () => {
   it('returns the same proxy for the same raw object', () => {
@@ -600,8 +598,8 @@ describe('reference cycles', () => {
     expect(onBatched).toHaveBeenCalledTimes(1);
   });
 
-  // FINDING: the write that creates a cycle succeeds and notifies as usual; the store then cannot be snapshotted, so the error surfaces later, in whoever takes the next snapshot.
-  it('a self-reference assigned later makes snapshot() throw, and deleting it makes snapshot() work again', () => {
+  // Decision 44: the write that creates a cycle succeeds and notifies as usual, and the snapshot keeps the cycle.
+  it('a self-reference assigned later is kept by snapshot(), and deleting it removes it again', () => {
     type Loop = {name: string; clean: {v: number}; self?: Loop};
     const store = createClassyStore<Loop>({name: 'root', clean: {v: 1}});
     const before = snapshot(store);
@@ -612,7 +610,8 @@ describe('reference cycles', () => {
 
     expect(listener).toHaveBeenCalledTimes(1);
     expect(store.self).toBe(store);
-    expect(() => snapshot(store)).toThrow(CIRCULAR);
+    const cyclic = snapshot(store);
+    expect(cyclic.self).toBe(cyclic);
     // A snapshot taken before the cycle existed is untouched.
     expect(before).toEqual({name: 'root', clean: {v: 1}});
 
@@ -624,7 +623,7 @@ describe('reference cycles', () => {
     expect(after.clean).toBe(before.clean);
   });
 
-  it('a subtree outside the cycle can still be snapshotted on its own', () => {
+  it('a subtree outside the cycle keeps its snapshot, alone and in the root', () => {
     type Loop = {name: string; clean: {v: number}; self?: Loop};
     const store = createClassyStore<Loop>({name: 'root', clean: {v: 1}});
     const before = snapshot(store);
@@ -635,7 +634,7 @@ describe('reference cycles', () => {
     store.clean.v = 2;
 
     expect(snapshot(store.clean)).toEqual({v: 2});
-    expect(() => snapshot(store)).toThrow(CIRCULAR);
+    expect(snapshot(store).clean).toBe(snapshot(store.clean));
   });
 
   type Left = {name: string; right: Right};
@@ -649,13 +648,14 @@ describe('reference cycles', () => {
     return createClassyStore({left, clean: {v: 1}});
   }
 
-  it('two objects that reference each other read each other back, and snapshot() throws for every node on the path to them', () => {
+  it('two objects that reference each other read each other back, and every snapshot on the path to them keeps the cycle', () => {
     const store = storeWithCycleOfTwo();
 
     expect(store.left.right.left).toBe(store.left);
-    expect(() => snapshot(store)).toThrow(CIRCULAR);
-    expect(() => snapshot(store.left)).toThrow(CIRCULAR);
-    expect(() => snapshot(store.left.right)).toThrow(CIRCULAR);
+    const snap = snapshot(store);
+    expect(snap.left.right.left).toBe(snap.left);
+    expect(snapshot(store.left)).toBe(snap.left);
+    expect(snapshot(store.left.right)).toBe(snap.left.right);
     expect(snapshot(store.clean)).toEqual({v: 1});
   });
 
@@ -711,7 +711,7 @@ describe('reference cycles', () => {
     expect(onRight).toHaveBeenCalledTimes(2);
   });
 
-  it('two stores that reference each other notify each other and cannot be snapshotted until one lets go', () => {
+  it('two stores that reference each other notify each other, and their snapshots hold each other until one lets go', () => {
     type West = {name: string; east?: East};
     type East = {name: string; west?: West};
     const west = createClassyStore<West>({name: 'west'});
@@ -739,8 +739,8 @@ describe('reference cycles', () => {
     expect(onWest).toHaveBeenCalledTimes(4);
     expect(onEast).toHaveBeenCalledTimes(3);
 
-    expect(() => snapshot(west)).toThrow(CIRCULAR);
-    expect(() => snapshot(east)).toThrow(CIRCULAR);
+    expect(snapshot(west).east?.west).toBe(snapshot(west));
+    expect(snapshot(east).west?.east).toBe(snapshot(east));
 
     delete east.west;
 

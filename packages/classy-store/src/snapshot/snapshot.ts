@@ -365,12 +365,19 @@ function snapshotValue(
   value: unknown,
   parent: StoreInternal,
   key: string | symbol,
-  inProgress: WeakSet<object>,
+  inProgress: Map<object, object>,
 ): unknown {
   const child = parent.childInternals.get(key);
   return child
-    ? createSnapshotRecursive(child.target, child, inProgress)
+    ? (cachedSnapshot(child) ??
+        createSnapshotRecursive(child.target, child, inProgress))
     : value;
+}
+
+/** The cached snapshot of a node, while its version is unchanged. */
+function cachedSnapshot(internal: StoreInternal): object | undefined {
+  const cached = snapshotCache.get(internal.target);
+  return cached && cached[0] === internal.version ? cached[1] : undefined;
 }
 
 /**
@@ -396,11 +403,11 @@ function installOwnGetter(
 /**
  * Recursively creates a frozen snapshot from a tracked (proxied) sub-tree.
  *
- * Each node checks its version-stamped cache first (O(1) hit). On a miss,
- * it builds a new frozen object by recursing into child internals (tracked
- * sub-trees). Unchanged children
- * return the same cached reference, achieving structural sharing -- the key
- * to efficient `Object.is` equality in selectors.
+ * Called on a miss of the version-stamped cache, which the caller checks
+ * (O(1) hit). It builds a new frozen object by recursing into child internals
+ * (tracked sub-trees). Unchanged children return the same cached reference,
+ * achieving structural sharing -- the key to efficient `Object.is` equality in
+ * selectors.
  *
  * A class instance's snapshot is created from the derived prototype of its
  * class, which carries the class getters; an own accessor of the object is
@@ -409,32 +416,32 @@ function installOwnGetter(
 function createSnapshotRecursive<T extends object>(
   target: T,
   internal: StoreInternal,
-  inProgress: WeakSet<object> = new WeakSet(),
+  inProgress: Map<object, object>,
 ): T {
-  // Cache hit: version unchanged → return the same frozen snapshot reference.
-  const cached = snapshotCache.get(target);
-  if (cached && cached[0] === internal.version) {
-    return cached[1] as T;
-  }
-
-  if (inProgress.has(target)) {
-    throw new Error(
-      '@codebelt/classy-store: circular reference detected in snapshot',
-    );
-  }
-  inProgress.add(target);
+  // A cycle (decision 44): this object is being built further up the stack.
+  // Hand out its unfinished snapshot, which is filled and frozen before
+  // snapshot() returns.
+  const unfinished = inProgress.get(target);
+  if (unfinished) return unfinished as T;
 
   let snap: Record<string | symbol, unknown> | unknown[];
 
   if (Array.isArray(target)) {
+    // Entered before its elements are visited, so one can hold it.
+    snap = new Array(target.length);
+    inProgress.set(target, snap);
     // Only objects can be child nodes; primitives need no key lookup.
-    snap = mapOwnArrayElements(target, (value, index) =>
-      typeof value === 'object' && value !== null
-        ? snapshotValue(value, internal, String(index), inProgress)
-        : value,
+    mapOwnArrayElements(
+      target,
+      (value, index) =>
+        typeof value === 'object' && value !== null
+          ? snapshotValue(value, internal, String(index), inProgress)
+          : value,
+      snap,
     );
   } else {
     snap = Object.create(snapshotPrototype(Object.getPrototypeOf(target)));
+    inProgress.set(target, snap);
     for (const key of Reflect.ownKeys(target)) {
       const desc = Object.getOwnPropertyDescriptor(target, key);
       if (!desc) continue;
@@ -478,5 +485,21 @@ function createSnapshotRecursive<T extends object>(
  */
 export function snapshot<T extends object>(proxyStore: T): Snapshot<T> {
   const internal = getInternal(proxyStore);
-  return createSnapshotRecursive(internal.target, internal) as Snapshot<T>;
+  // Cache hit: version unchanged → return the same frozen snapshot reference.
+  return (cachedSnapshot(internal) ?? buildSnapshot(internal)) as Snapshot<T>;
+}
+
+/**
+ * Build the snapshot of a node whose cache missed. A build that failed
+ * part-way may have cached a node that holds an unfinished one: every node the
+ * call built is forgotten; what earlier calls cached stays.
+ */
+function buildSnapshot(internal: StoreInternal): object {
+  const inProgress = new Map<object, object>();
+  try {
+    return createSnapshotRecursive(internal.target, internal, inProgress);
+  } catch (error) {
+    for (const target of inProgress.keys()) snapshotCache.delete(target);
+    throw error;
+  }
 }

@@ -184,4 +184,18 @@ describe('cloneSnapshotValue', () => {
     expect(clone.firstName).toBe('Alicia');
     expect(source.firstName).toBe('Alice');
   });
+
+  it('returns the value a caller put in the map, also for one that is not proxyable', () => {
+    class Node {
+      self?: Node;
+    }
+    const source = new Node();
+    source.self = source;
+    Object.freeze(source);
+    const stand = {};
+    const clones = new WeakMap<object, object>([[source, stand]]);
+
+    expect(cloneSnapshotValue(source, clones)).toBe(stand);
+    expect(cloneSnapshotValue(source, new WeakMap())).toBe(source);
+  });
 });

@@ -1,10 +1,10 @@
 {
   ".": {
-    "budget": 5140,
+    "budget": 5164,
     "ceiling": 5575
   },
   "./utils": {
-    "budget": 2750,
+    "budget": 2770,
     "ceiling": 4350
   },
   "./collections": {

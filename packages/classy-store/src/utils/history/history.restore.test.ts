@@ -48,6 +48,28 @@ describe('withHistory() — restoring state', () => {
     expect(store.filled).toBe(true);
   });
 
+  it('undo leaves an own getter of an object literal in place', async () => {
+    // Since decision 43 a class getter is not an own key of a snapshot, but an
+    // object literal's getter still is.
+    const store = createClassyStore({
+      count: 1,
+      get double() {
+        return this.count * 2;
+      },
+    });
+    const history = withHistory(store);
+    store.count = 2;
+    await flush();
+
+    history.undo();
+
+    expect(store.count).toBe(1);
+    expect(store.double).toBe(2);
+    expect(
+      Object.getOwnPropertyDescriptor(store, 'double')?.get,
+    ).toBeFunction();
+  });
+
   it('undo right after an edit steps back over that edit', async () => {
     const store = createClassyStore({value: 0});
     const history = withHistory(store);

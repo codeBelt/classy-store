@@ -9,10 +9,13 @@ export function cloneSnapshotValue(
   value: unknown,
   clones: WeakMap<object, object>,
 ): unknown {
-  // Match snapshot leaf semantics: opaque values and functions pass through.
-  if (!canProxy(value)) return value;
+  if (typeof value !== 'object' || value === null) return value;
+  // Before the leaf check: a caller may map a value it does not copy, such as
+  // the root of a class store that holds itself, to the object to put back.
   const cached = clones.get(value);
   if (cached) return cached;
+  // Match snapshot leaf semantics: opaque values and functions pass through.
+  if (!canProxy(value)) return value;
 
   const clone: object = Array.isArray(value)
     ? Object.setPrototypeOf(

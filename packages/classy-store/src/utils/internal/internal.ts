@@ -14,13 +14,16 @@ export function getArrayIndex(key: string | symbol): number | undefined {
   return undefined;
 }
 
-/** Visit only present indices, including non-enumerable ones. Keep trailing holes. */
+/**
+ * Visit only present indices, including non-enumerable ones. Keep trailing
+ * holes. A caller that must hand out the array before it is filled passes it.
+ */
 export function mapOwnArrayElements<T, U>(
   source: readonly T[],
   project: (value: T, index: number) => U,
+  result: U[] = new Array<U>(source.length),
 ): U[] {
   const length = source.length;
-  const result = new Array<U>(length);
   // Nearly every array is dense: walk it by index up to the first hole. A
   // sparse array reaches its first hole within its populated count, so a
   // trailing hole spanning billions of slots still costs no length-sized scan.

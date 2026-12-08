@@ -587,7 +587,7 @@ describe('snapshot()', () => {
       expect(snap.count).toBe(42);
     });
 
-    it('throws a clear error when the store contains a circular reference', () => {
+    it('keeps a circular reference in the store (decision 44)', () => {
       const raw: {self: unknown; data: {parent: unknown}} = {
         self: null,
         data: {parent: null},
@@ -595,22 +595,26 @@ describe('snapshot()', () => {
       raw.self = raw;
       raw.data.parent = raw.data;
       const s = createClassyStore(raw);
-      expect(() => snapshot(s)).toThrow(/circular reference/);
+      const snap = snapshot(s);
+      expect(snap.self).toBe(snap);
+      expect(snap.data.parent).toBe(snap.data);
     });
 
-    it('throws on a self-referencing array (tracked sub-tree)', () => {
+    it('keeps a self-referencing array (tracked sub-tree)', () => {
       const raw: {items: unknown[]} = {items: []};
       raw.items.push(raw.items);
       const s = createClassyStore(raw);
-      expect(() => snapshot(s)).toThrow(/circular reference/);
+      const snap = snapshot(s);
+      expect(snap.items[0]).toBe(snap.items);
     });
 
-    it('throws on a circular reference inside an untracked nested plain object', () => {
-      // The cycle must be detected even before the first nested proxy read.
+    it('keeps a circular reference inside an untracked nested plain object', () => {
+      // The cycle is kept even before the first nested proxy read.
       const inner: {self: unknown} = {self: null};
       inner.self = inner;
       const s = createClassyStore({outer: {nested: inner}});
-      expect(() => snapshot(s)).toThrow(/circular reference/);
+      const snap = snapshot(s);
+      expect(snap.outer.nested.self).toBe(snap.outer.nested);
     });
   });
 });

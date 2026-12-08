@@ -93,6 +93,9 @@ export function withHistory<T extends object>(
     const recorded = snap as Record<string, unknown>;
     const current = snapshot(proxyStore) as Record<string, unknown>;
     const clones = new WeakMap<object, object>();
+    // A field that holds the store itself is restored as the store, not as a
+    // copy of it (decision 44).
+    clones.set(recorded, proxyStore);
 
     // A field added after this snapshot was taken did not exist in it.
     for (const key of Object.keys(current)) {

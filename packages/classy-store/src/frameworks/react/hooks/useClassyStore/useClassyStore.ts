@@ -97,7 +97,9 @@ export function useClassyStore<T extends object, S>(
     const nextSnapshot = snapshot(proxyStore);
     if (
       previousAutoSnapshot &&
-      !isChanged(previousAutoSnapshot, nextSnapshot, affected)
+      // The fourth argument is proxy-compare's guard for a snapshot that
+      // holds a cycle (decision 44).
+      !isChanged(previousAutoSnapshot, nextSnapshot, affected, new WeakMap())
     ) {
       return previousAutoSnapshot;
     }

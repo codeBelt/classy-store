@@ -668,7 +668,9 @@ Undo, redo and rehydration put content back as ordinary data, so a value restore
 
 ### Keep mutations inside the proxy
 
-Create the store once for its owner and use the returned proxy. Mutating the raw instance bypasses assignment/deletion tracking. `Object.defineProperty` on the store is a write like an assignment: it notifies when the value, the getter, the kind of property or its enumerability changes, and `Object.freeze(store)` stays silent. When stores share a child, edit it through a store proxy to notify its owners. Circular references in traversed state are rejected by `snapshot()`.
+Create the store once for its owner and use the returned proxy. Mutating the raw instance bypasses assignment/deletion tracking. `Object.defineProperty` on the store is a write like an assignment: it notifies when the value, the getter, the kind of property or its enumerability changes, and `Object.freeze(store)` stays silent. When stores share a child, edit it through a store proxy to notify its owners.
+
+A store may refer to itself: a `parent` field that holds the store, two objects that hold each other, or two stores that do. `snapshot()` keeps the cycle, so `snap.parent` is the snapshot it was read from. The cost is structural sharing: everything on a cycle gets a new snapshot on every write to any part of it, so with parent pointers on every row, a write to one row gives every row a new snapshot and a selector that returns a row sees a change. To keep sharing, hold the parent's id instead, or hold the parent in an object the store does not proxy, such as a class instance. `JSON.stringify` of a snapshot with a cycle throws, as for any object with a cycle, and `persist` reports it through `onError`; leave the field out with `properties`.
 
 ### Don't destructure the store outside `useClassyStore`
 

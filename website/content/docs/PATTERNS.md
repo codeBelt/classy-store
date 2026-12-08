@@ -95,6 +95,10 @@ function PushToggle() {
 }
 ```
 
+### Parent pointers
+
+A tree whose nodes hold their parent works, and its snapshots keep the cycle, but everything on a cycle gets a new snapshot on every write to any of it: with a `parent` field on every node, a write to one node gives every node a new snapshot. Where structural sharing matters, store the parent's id (`parentId: string`) and look it up, or hold the parent in an object the store does not proxy, such as a class instance, so the store does not follow it.
+
 ### Array operations
 
 Snapshots preserve sparse array length and holes. Assigning `undefined` to an empty slot creates an own element that appears in `Object.keys()`.
