@@ -15,21 +15,28 @@ describe('vue entry point types', () => {
     expect(Object.keys(entry)).toEqual(['useClassyStore']);
   });
 
-  test('useClassyStore accepts any object and returns a Ref of its Snapshot', () => {
+  test('useClassyStore accepts any object and returns a read-only Ref of its Snapshot', () => {
     expectTypeOf(useClassyStore).toEqualTypeOf<
-      <T extends object>(proxyStore: T) => Ref<Snapshot<T>>
+      <T extends object>(proxyStore: T) => Readonly<Ref<Snapshot<T>>>
     >();
   });
 
-  // FINDING: the result is typed as a plain Ref, so assigning to `.value` compiles. The Angular adapter returns a readonly Signal for the same job.
-  test('the ref holds a deeply readonly value and is itself typed as writable', () => {
+  // Decision 38: the ref is read-only, as the Angular adapter's Signal is.
+  test('the ref holds a deeply readonly value and is itself typed as read-only', () => {
     type CounterSnapshot = {
       readonly count: number;
       readonly nested: {readonly label: string};
     };
 
     expectTypeOf(useClassyStore<Counter>).toEqualTypeOf<
-      (proxyStore: Counter) => Ref<CounterSnapshot, CounterSnapshot>
+      (proxyStore: Counter) => Readonly<Ref<CounterSnapshot, CounterSnapshot>>
     >();
+    type CounterRef = ReturnType<typeof useClassyStore<Counter>>;
+    expectTypeOf<CounterRef['value']>().toEqualTypeOf<CounterSnapshot>();
+    const write = (ref: CounterRef, value: CounterSnapshot) => {
+      // @ts-expect-error The ref is read-only; a write throws vue-readonly.
+      ref.value = value;
+    };
+    expect(typeof write).toBe('function');
   });
 });

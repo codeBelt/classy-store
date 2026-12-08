@@ -247,10 +247,15 @@ inside that first callback are observed, and removes the subscription if the
 initial callback throws. Normal unsubscription stops delivery even if another
 subscriber removes it during an in-progress notification.
 
-The Vue adapter updates its shallow ref synchronously too. Vue handles render
-batching, and `nextTick()` then waits for the queued DOM update. The hook requires
-an active component or effect scope to own cleanup, and ignores notifications if
-that scope has been disposed during an in-progress notification.
+The Vue adapter returns a read-only custom ref. Its synchronous listener only
+marks the ref as changed and triggers Vue; the snapshot is taken at the next
+read, so a loop of direct writes takes one snapshot, not one per write. Vue
+handles render batching, and `nextTick()` then waits for the queued DOM update.
+The composable requires an active component or effect scope to own cleanup, and
+ignores notifications if that scope has been disposed during an in-progress
+notification. When the scope stops, a ref that was told of a write takes its
+snapshot then, and keeps it. Inside a server render it subscribes to nothing and reads the
+store at every read, so no listener outlives the request.
 
 The Solid 2 adapter forwards synchronous notifications into an internal signal
 with `ownedWrite: true`, allowing external store notifications while an owner is

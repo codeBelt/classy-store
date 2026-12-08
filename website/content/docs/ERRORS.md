@@ -124,6 +124,15 @@ listener could never be removed.
 Call it inside `setup()`, or inside `effectScope().run()` and stop that scope
 when you are done.
 
+## `vue-readonly`
+
+A value was written to the ref that the Vue `useClassyStore()` returned. It is
+a `TypeError`. The ref holds a frozen snapshot of the store, so a write to it
+could change nothing.
+
+Change the store through its methods; the ref shows the change at its next
+read.
+
 ## `solid-no-owner`
 
 The Solid `useClassyStore()` was called with no live owner, so its listener

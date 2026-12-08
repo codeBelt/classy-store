@@ -53,8 +53,11 @@ can call `withHistory(store)` on a store created by an ESM import.
 factory functions. The React entry carries `use client`. Import hydration
 preparation from `/react/server` in both server code and client modules.
 
-The other adapters publish whole snapshots. Vue returns a `Ref<Snapshot<T>>`
-backed by `shallowRef` and uses the current effect scope for cleanup; Svelte returns a readable-store interface;
+The other adapters publish whole snapshots. Vue returns a read-only custom ref,
+`Readonly<Ref<Snapshot<T>>>`, that takes the snapshot when it is read, throws
+[`vue-readonly`](./ERRORS.md#vue-readonly) on a write, and uses the current
+effect scope for cleanup; in a server render it subscribes to nothing and reads
+the store at every read. Svelte returns a readable-store interface;
 Solid returns a signal accessor and uses its
 owner's cleanup; Angular returns a readonly signal and requires an injection
 context. React's selector and auto-tracking modes are specific to `/react`.

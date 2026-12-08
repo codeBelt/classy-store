@@ -20,7 +20,7 @@
     "ceiling": 200
   },
   "./vue": {
-    "budget": 300,
+    "budget": 353,
     "ceiling": 400
   },
   "./svelte": {
