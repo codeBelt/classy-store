@@ -633,11 +633,14 @@ This suits immutable data that arrives whole, such as the result of an immutable
 
 The store does not look inside a frozen object. `Object.freeze` is shallow, so `store.profile.details.name = 'Grace'` still changes the object, but nothing is notified. Replace the frozen object to publish a change. The same goes for a store placed inside a frozen object you assign: the outer store does not follow it, so subscribe to that store directly. To edit frozen input in place, give the store a mutable copy instead, for example `structuredClone(profile)` for plain data.
 
-Three related cases follow the same rule:
+Freezing an object through the store is different: it freezes that object's own properties, not the objects they hold. After `Object.freeze(store.profile)`, its fields can no longer be reassigned and writes to them throw, but an object the store already tracked under it stays part of the store: writing to it still notifies, and snapshots still freeze it.
 
-- A property that cannot be reassigned (non-writable and non-configurable) returns the object it holds as it is.
-- A frozen object passed to `createClassyStore()` gives a store whose reads return its own values and whose writes throw a `TypeError`. A store embedded in it by its proxy stays connected, so a frozen object can group stores.
-- After `Object.freeze(store.profile)`, that object reads the same way; writes to it throw.
+Two cases hand an object out as it is, with no proxy, so a write through it is not seen and a snapshot holds it unfrozen:
+
+- an object that was frozen before it reached the store, as above;
+- a property defined through the store as read-only (non-writable and non-configurable) with an object as its value.
+
+A frozen object passed to `createClassyStore()` gives a store whose reads return its own values and whose writes throw a `TypeError`. A store embedded in it by its proxy stays connected, so a frozen object can group stores.
 
 Undo, redo and rehydration put content back as ordinary data, so a value restored by `withHistory` or `persist` is reactive again and no longer frozen.
 

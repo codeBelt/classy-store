@@ -118,42 +118,6 @@
   },
   {
     "file": "src/core/core.ts",
-    "scope": "createNode > proxy > set > value",
-    "mutator": "ConditionalExpression",
-    "original": "typeof incoming === 'object' && incoming !== null",
-    "replacement": "true",
-    "occurrence": 1,
-    "reason": "Performance only: the check is a fast path. Only tracking proxies, which are objects, are registered in `trackedSnapshots`, so the lookup misses for a primitive, null or a function and `?? incoming` keeps the value."
-  },
-  {
-    "file": "src/core/core.ts",
-    "scope": "createNode > proxy > set > value",
-    "mutator": "ConditionalExpression",
-    "original": "typeof incoming === 'object'",
-    "replacement": "true",
-    "occurrence": 1,
-    "reason": "Performance only: the type check is a fast path. Only tracking proxies, which are objects, are registered in `trackedSnapshots`, so the lookup misses for a primitive or a function and `?? incoming` keeps the value."
-  },
-  {
-    "file": "src/core/core.ts",
-    "scope": "createNode > proxy > set > value",
-    "mutator": "LogicalOperator",
-    "original": "typeof incoming === 'object' && incoming !== null",
-    "replacement": "typeof incoming === 'object' || incoming !== null",
-    "occurrence": 1,
-    "reason": "Performance only: the condition is then always true, and the check is a fast path. Only tracking proxies, which are objects, are registered in `trackedSnapshots`, so the lookup misses for a primitive, null or a function and `?? incoming` keeps the value."
-  },
-  {
-    "file": "src/core/core.ts",
-    "scope": "createNode > proxy > set > value",
-    "mutator": "ConditionalExpression",
-    "original": "incoming !== null",
-    "replacement": "true",
-    "occurrence": 1,
-    "reason": "Performance only: the null check is a fast path. Only tracking proxies, which are objects, are registered in `trackedSnapshots`, so the lookup misses for null and `?? incoming` keeps the value."
-  },
-  {
-    "file": "src/core/core.ts",
     "scope": "createNode > proxy > set > oldLength",
     "mutator": "ConditionalExpression",
     "original": "prop === 'length'",

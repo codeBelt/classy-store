@@ -150,6 +150,7 @@ describe('an object held from a container that left the store', () => {
     subscribe(inner, () => {})();
 
     expect(inner.x).toBe(1);
-    expect(snapshot(inner)).toEqual({x: 1, back: snapshot(outer)});
+    // The freeze kept the object a child of its container (decision 5).
+    expect(outer.inner).toBe(inner);
   });
 });

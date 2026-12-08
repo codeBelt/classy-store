@@ -456,8 +456,9 @@ describe('a store inside a store', () => {
     expect(snapshot(outer).inner.count).toBe(1);
   });
 
-  // FINDING: the raw class instance behind a store, placed in another store, is handed back raw, where a plain object in the same position is handed back as the store's proxy. A method called through the outer store then changes the state and notifies no one, not even the instance's own store.
-  it('is not connected when the raw class instance behind it is embedded instead of its proxy', () => {
+  // The raw class instance behind a store is that store (decision 5): placed
+  // in another store by itself, it is handed back as its proxy and connected.
+  it('is connected when the raw class instance behind it is embedded instead of its proxy', () => {
     const rawInner = new Counter();
     const inner = createClassyStore(rawInner);
     const outer = createClassyStore({label: 'outer', inner: rawInner});
@@ -466,17 +467,17 @@ describe('a store inside a store', () => {
     subscribe(outer, onOuter, {sync: true});
     subscribe(inner, onInner, {sync: true});
 
-    expect(outer.inner).toBe(rawInner);
-    expect(outer.inner).not.toBe(inner);
+    expect(outer.inner).not.toBe(rawInner);
+    expect(outer.inner).toBe(inner);
 
     inner.increment();
     expect(onInner).toHaveBeenCalledTimes(1);
-    expect(onOuter).not.toHaveBeenCalled();
+    expect(onOuter).toHaveBeenCalledTimes(1);
 
     outer.inner.increment();
     expect(inner.count).toBe(2);
-    expect(onInner).toHaveBeenCalledTimes(1);
-    expect(onOuter).not.toHaveBeenCalled();
+    expect(onInner).toHaveBeenCalledTimes(2);
+    expect(onOuter).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -1083,8 +1084,9 @@ describe('functions read through a store', () => {
 });
 
 describe('the raw objects behind a store, after writes through it', () => {
-  // FINDING: a store writes what it is given into the raw object: a raw object stays raw, but a proxy is stored as the proxy. The raw graph therefore ends up holding store proxies.
-  it('keep a raw object that was assigned, and hold the proxy itself when a proxy was assigned', () => {
+  // A store writes the raw object behind a proxy (decision 5), so the raw
+  // graph holds raw objects only.
+  it('keep a raw object that was assigned, and the raw object behind a proxy that was assigned', () => {
     const rawRow = {n: 0};
     const from = createClassyStore({row: rawRow});
     const rawTo: {fresh: {n: number} | null; row: {n: number} | null} = {
@@ -1098,12 +1100,13 @@ describe('the raw objects behind a store, after writes through it', () => {
     to.row = from.row;
 
     expect(rawTo.fresh).toBe(fresh);
-    expect(rawTo.row).toBe(from.row);
-    expect(rawTo.row).not.toBe(rawRow);
+    expect(rawTo.row).toBe(rawRow);
+    expect(rawTo.row).not.toBe(from.row);
   });
 
-  // FINDING: an in-place reorder reads elements as proxies and writes them back, so the raw array's own elements are replaced by their proxies and no longer equal the objects it was built from.
-  it('hold proxies in place of the raw elements once a store array was reversed in place', () => {
+  // An in-place reorder reads elements as proxies and writes them back, and
+  // the write stores each raw object again.
+  it('keep the raw elements once a store array was reversed in place', () => {
     const first = {id: 1};
     const second = {id: 2};
     const rawList = [first, second];
@@ -1112,8 +1115,8 @@ describe('the raw objects behind a store, after writes through it', () => {
 
     store.list.reverse();
 
-    expect(rawList[1]).toBe(firstProxy);
-    expect(rawList[1]).not.toBe(first);
-    expect(rawList.includes(first)).toBe(false);
+    expect(rawList[1]).toBe(first);
+    expect(rawList[1]).not.toBe(firstProxy);
+    expect(rawList.includes(first)).toBe(true);
   });
 });

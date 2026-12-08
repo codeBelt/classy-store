@@ -433,6 +433,31 @@ function isReadOnly(descriptor: PropertyDescriptor | undefined): boolean {
 }
 
 /**
+ * The raw object behind a store proxy; any other value as it is. A store made
+ * from a function stays its proxy: a function is handed out as it is.
+ */
+function rawOf(value: unknown): unknown {
+  // `WeakMap.get` answers `undefined` for `null`.
+  return typeof value === 'object'
+    ? (internalsMap.get(value as object)?.target ?? value)
+    : value;
+}
+
+/**
+ * Whether a data definition leaves the property read-only: an attribute it
+ * leaves out keeps the property's own, or is false for a new property.
+ */
+function locks(
+  descriptor: PropertyDescriptor,
+  before: PropertyDescriptor | undefined,
+): boolean {
+  return (
+    !(descriptor.writable ?? before?.writable) &&
+    !(descriptor.configurable ?? before?.configurable)
+  );
+}
+
+/**
  * Make `value` a child of `owner` at `key`, creating its proxy on first sight.
  * Returns nothing when the value stays as it is: a primitive, an opaque type,
  * an immutable value, or the value of a read-only property.
@@ -447,19 +472,22 @@ function linkChild(
   if (typeof value !== 'object' || value === null) return;
   // A store embedded by its proxy is already the value the property holds, so
   // it stays a child wherever it sits, including in a frozen object.
-  const existing = internalsMap.get(value);
-  if (!existing) {
+  let child = internalsMap.get(value);
+  if (!child) {
+    // The raw object of a node is that node, even where it would not be
+    // proxied: a class instance that is already a store, placed by itself.
     // An immutable value is held by reference, like a `Date`. Opaque types are
     // ruled out first: they are read far more often than they are frozen.
-    if (!canProxy(value) || isImmutableValue(value)) return;
+    child = targetNodes.get(value);
+    if (!child && (!canProxy(value) || isImmutableValue(value))) return;
     if (
       isReadOnly(
         descriptor ?? Object.getOwnPropertyDescriptor(owner.target, key),
       )
     )
       return;
+    child ??= createNode(value, pending);
   }
-  const child = createNode(value, pending);
   owner.attach(key, child);
   return child;
 }
@@ -491,11 +519,14 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
   const proxy = new Proxy(target, {
     set(_target, prop, incoming, receiver) {
       internal.resumeIfDetached();
-      // Store the snapshot itself, never the render-tracking proxy around it.
-      const value: unknown =
-        typeof incoming === 'object' && incoming !== null
-          ? (trackedSnapshots.get(incoming) ?? incoming)
-          : incoming;
+      // Store the snapshot itself, never the render-tracking proxy around it,
+      // and the raw object behind a store proxy, never the proxy.
+      let value: unknown = incoming;
+      // `null` passes through: `WeakMap.get` answers `undefined` for it.
+      if (typeof incoming === 'object') {
+        const object = trackedSnapshots.get(incoming as object) ?? incoming;
+        value = internalsMap.get(object as object)?.target ?? object;
+      }
       if (accessorHolder(internal, prop)) {
         // Setters perform their own writes. Use the proxy as `this` so nested
         // mutations invalidate their actual owners and notify just once.
@@ -506,8 +537,8 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
       if (
         Object.hasOwn(_target, prop) &&
         (Object.is(oldValue, value) ||
-          (previousChild &&
-            (previousChild.proxy === value || previousChild.target === value)))
+          // An older raw graph can hold the proxy where the value is raw.
+          (previousChild !== undefined && previousChild.target === value))
       )
         return true;
       const oldLength =
@@ -586,7 +617,27 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
     defineProperty(_target, prop, descriptor) {
       internal.resumeIfDetached();
       const before = Object.getOwnPropertyDescriptor(_target, prop);
-      if (!Reflect.defineProperty(_target, prop, descriptor)) return false;
+      let definition = descriptor;
+      if ('value' in descriptor) {
+        // Store the raw object behind a store proxy, as a write does, unless
+        // the definition locks the property: the engine then demands the
+        // value it was given.
+        if (!locks(descriptor, before)) {
+          definition = {...descriptor, value: rawOf(descriptor.value)};
+        }
+      } else if (
+        before &&
+        !isReadOnly(before) &&
+        !('get' in descriptor || 'set' in descriptor) &&
+        locks(descriptor, before)
+      ) {
+        // A freeze, or a definition without a value, is about to lock a
+        // property that holds a tracked object. The locked property must hand
+        // out what it holds, so it gets the proxy: the object stays a child.
+        const node = targetNodes.get(before.value);
+        if (node) definition = {...descriptor, value: node.proxy};
+      }
+      if (!Reflect.defineProperty(_target, prop, definition)) return false;
       // The definition succeeded, so the property exists.
       const own = Object.getOwnPropertyDescriptor(
         _target,
@@ -612,7 +663,7 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
       if (
         !before ||
         isData !== 'value' in before ||
-        !Object.is(before.value, own.value) ||
+        !Object.is(rawOf(before.value), rawOf(own.value)) ||
         before.get !== own.get ||
         before.enumerable !== own.enumerable
       ) {
