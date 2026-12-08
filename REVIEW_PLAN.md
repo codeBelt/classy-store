@@ -105,7 +105,7 @@ agents run on Opus 5.5 at medium effort (ground rule "Models").
 
 ## Where stage 4 stands
 
-Updated 2026-12-07. Stage 4 follows `review/stage-4-tasks.md`, one task per
+Updated 2026-12-07, at the stop for the night. Stage 4 follows `review/stage-4-tasks.md`, one task per
 commit. Its working results are in `review/stage-4/`.
 
 **Done:**
@@ -286,10 +286,27 @@ commit. Its working results are in `review/stage-4/`.
   unexplained. Four survivors on older code of `snapshot.ts` (a check that
   spares a lookup per primitive element) got "Performance only" entries:
   `snapshot.ts` had not been in a mutation run since checkpoint 2.
-- T-19 (one kind of getter dependency) is being built by a helper on
-  `stage4/t19`.
+- **Stopped for the night on 2026-12-07, at the owner's request.** The
+  branch `release/1.0` is clean and pushed. No helper or background job is
+  running.
+- T-19 (one kind of getter dependency) is built but not landed: the helper
+  paused it in the commit `3e07d5e` on the local branch `stage4/t19`
+  (subject "wip(core): T-19, ..."). By its report the code, the tests, the
+  docs and the mutation run on `core.ts` and `ownership.ts` are done (none
+  unexplained), and the main entry is 4,556 bytes (+65: the stamp with the
+  missing value +48, the one kind +17). Not done: the timings, a last run of
+  every check, and the review. Nothing of it is on `release/1.0`.
 
-**Next:** review and bring in T-19, then T-20 to T-23.
+**Next, in the morning:** review `3e07d5e` against decision 10 and T-19.
+Check out `refs/heads/stage4/t19` in a worktree of its own: the scratch
+worktree it was built in may be gone after a restart. Build `27d4f6e`
+beside it, then time both in at least three alternating rounds on Bun and
+Node (`--only
+getter.cached,getter.recompute,getter.rows.recompute,store.read,store.write`).
+Then run `bun run benchmark:core --check` and
+`bun run benchmark:core:node --check` on T-19, every check and the mutation
+run on `core.ts` and `ownership.ts`. Bring it in as one commit with its
+budget line (decision 4), then T-20 to T-23.
 
 The throwaway worktrees of the step 7 fixers are in the scratchpad, on the
 branches `step7/fix-spec`, `step7/fix-records` and `step7/fix-tasks`, which
