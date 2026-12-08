@@ -384,8 +384,23 @@ commit. Its working results are in `review/stage-4/`.
   Decision 13 chooses between them by a timing on a quiet machine, which
   the orchestrating agent takes itself against T-27.
 
-**Next:** choose T-28's form from that timing, then checkpoint 5, then
-land T-28, then T-29 to T-31 and checkpoint 6.
+- T-28's form, chosen by timing on a quiet machine against T-27: the
+  variant as first built kept a synchronous write 4% slower on Bun and 8%
+  on Node, and the plain queue 56% and 12%. The helper then gave the
+  first round a loop of its own and spared an empty round after a method
+  nobody hears: the synchronous write is the same as before on Bun (135
+  against 136 ns) and 1.8% slower on Node with overlapping ranges over
+  eight rounds, and direct and batched writes are 20 to 27% faster. So
+  the variant is kept, as decision 13 asks; the plain queue is not taken.
+- `cba706e`: the collector tests of `core.noWeakRefMemory.test.ts` retry
+  with fresh objects. One failed under load in an unchanged sandbox and
+  stopped checkpoint 5's first mutation run.
+- Checkpoint 5 passes at `cba706e`: `review/stage-4/README.md` has its
+  figures. T-29 to T-31 are being built by one helper on `stage4/t29`
+  from T-28's squashed commit.
+
+**Next:** land T-28, then T-29 to T-31 as their helper reports, then
+checkpoint 6.
 
 The throwaway worktrees of the step 7 fixers are in the scratchpad, on the
 branches `step7/fix-spec`, `step7/fix-records` and `step7/fix-tasks`, which

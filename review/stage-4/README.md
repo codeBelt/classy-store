@@ -106,3 +106,38 @@ ceiling 5,575), `bun run check:floor`, both fuzz files with 600 seeds, the
 React compatibility suite on its four versions, and the browser suite in
 Chromium (54 tests) pass. Playwright's Chromium 1255 is installed on this
 machine again; WebKit and Firefox run in CI only.
+
+## Checkpoint 5: after the snapshots of step 5
+
+`core-bun-checkpoint-5.json` and `core-node-checkpoint-5.json` are the full
+core benchmark at `90df55b`, after T-25 to T-27. Every ratio is inside its
+limit (the median, with the limit beside it):
+
+| Ratio           |  Bun | Limit |  Node | Limit |
+| --------------- | ---: | ----: | ----: | ----: |
+| read            | 4.65 |    20 |  1.58 |   2.5 |
+| write           | 2.25 |   3.2 |   1.3 |   1.7 |
+| cached getter   | 10.4 |    41 |  2.39 |   5.3 |
+| cached snapshot | 2.15 |    10 | 0.677 |   1.8 |
+
+The cached-snapshot ratio fell by more than half on both engines: since
+T-26 a cached `snapshot()` checks the version before it builds anything.
+The first snapshot of the 1,000-row store is 22% under the stage 1
+baseline on Bun (T-25's derived prototype per class). The run was taken
+with no helper agent working, at a load average of 4 to 10.
+
+`bun run test` (the repository's whole suite), `bun run test:coverage`
+(1,728 tests, every file at 100%), the typecheck, `bun run size` (the main
+entry 5,062 bytes, budget 5,164, ceiling 5,575), `bun run check:floor`,
+`bun run check:package`, both fuzz files with 600 seeds, the React
+compatibility suite on its four versions, `bun run test:react:compiler`,
+`bun run test:react:memory`, `bun run benchmark:react` and the browser
+suite in Chromium (54 tests) pass.
+
+The first mutation run stopped before it mutated anything: the garbage
+collection test "a list that was replaced is collected while a row it held
+lives on in the store" failed once under load in an unchanged sandbox.
+`cba706e` gives the three collection tests of that file the retry with
+fresh objects that `core.characterisation.detached.test.ts` already had.
+The run again at `cba706e`, over `snapshot.ts`, `core.ts`, `history.ts`
+and `collections.ts`: 245, 855, 166 and 208 mutants, none unexplained and no stale entry. The 18 that time out on `collections.ts` are loops in its iterators that a mutant makes endless.
