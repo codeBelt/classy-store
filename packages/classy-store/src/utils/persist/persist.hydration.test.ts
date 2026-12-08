@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, mock, test} from 'bun:test';
-import {createClassyStore} from '../../core/core';
+import {ClassyStore, createClassyStore} from '../../core/core';
 import {persist} from './persist';
 import type {PersistHandle} from './persist.types';
 
@@ -539,6 +539,42 @@ describe('when persist() reads (decision 19)', () => {
 
     await expect(handle.rehydrate()).rejects.toThrow('broken');
     expect(handle.isHydrated).toBe(true);
+  });
+
+  // The guide says not to call persist() in a constructor; this pins why.
+  test("persist() in a constructor: a subclass's field initialisers run after the restore, count as edits, and the next save writes them over the record", async () => {
+    const storage = memoryStorage(stored({theme: 'dark', size: 20}));
+    let handle: PersistHandle | undefined;
+    let restoredSize: unknown;
+    class Persisted extends ClassyStore {
+      theme = 'light';
+      constructor() {
+        super();
+        const store = this as Persisted & {size?: number};
+        handle = persist(store, {
+          name: 'settings',
+          storage,
+          properties: ['theme', 'size'],
+        });
+        restoredSize = store.size;
+      }
+    }
+    class Settings extends Persisted {
+      size = 12;
+    }
+
+    const settings = new Settings();
+    handles.push(handle as PersistHandle);
+
+    expect(restoredSize).toBe(20);
+    expect(settings.theme).toBe('dark');
+    expect(settings.size).toBe(12);
+    expect(handle?.isHydrated).toBe(true);
+    await tick();
+    expect(JSON.parse(storage.saved as string).state).toEqual({
+      theme: 'dark',
+      size: 12,
+    });
   });
 });
 

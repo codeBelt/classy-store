@@ -1,5 +1,13 @@
 import {describe, expect, it} from 'bun:test';
-import {createClassyStore, shallowEqual, snapshot, subscribe} from '../index';
+import {
+  batch,
+  ClassyStore,
+  createClassyStore,
+  shallowEqual,
+  snapshot,
+  subscribe,
+} from '../index';
+import {setMethodHook} from './core';
 
 // Which function read through a store is a method (decision 1). A method is
 // bound to the proxy of the object that holds it and runs as one transaction.
@@ -1015,5 +1023,132 @@ describe('a property made read-only after a first read', () => {
     Object.preventExtensions(raw);
 
     expect(store.f).toBe(first);
+  });
+});
+
+describe('an arrow-function field of a ClassyStore subclass', () => {
+  /**
+   * A parent with an arrow field and a subclass whose arrow field overrides
+   * it, compiled by Bun's transpiler with class fields as definitions or as
+   * assignments, and run with this entry's `ClassyStore`.
+   */
+  function compileOverride(useDefineForClassFields: boolean) {
+    const code = new Bun.Transpiler({
+      loader: 'ts',
+      tsconfig: {compilerOptions: {useDefineForClassFields}},
+    }).transformSync(`
+      class Parent extends ClassyStore {
+        count = 0;
+        bump = () => {
+          this.count++;
+        };
+      }
+      export class Child extends Parent {
+        bump = () => {
+          this.count++;
+          this.count++;
+        };
+      }
+    `);
+    const Child = new Function(
+      'ClassyStore',
+      code.replace('export class Child', 'return class Child'),
+    )(ClassyStore) as new () => {count: number; bump(): void};
+    return {code, Child};
+  }
+
+  it('is one transaction, read through the store or taken from it', () => {
+    class Counter extends ClassyStore {
+      count = 0;
+      bump = () => {
+        this.count++;
+        this.count++;
+      };
+    }
+    const counter = new Counter();
+    const {bump} = counter;
+
+    expect(syncCalls(counter, () => counter.bump())).toBe(1);
+    expect(syncCalls(counter, bump)).toBe(1);
+    expect(counter.count).toBe(4);
+  });
+
+  it.each([
+    {fields: 'definitions', useDefineForClassFields: true},
+    {fields: 'assignments', useDefineForClassFields: false},
+  ])(
+    "overriding the parent's is one transaction, with class fields as $fields",
+    ({useDefineForClassFields}) => {
+      const {code, Child} = compileOverride(useDefineForClassFields);
+      expect(code.includes('this.bump = ')).toBe(!useDefineForClassFields);
+      const child = new Child();
+
+      expect(syncCalls(child, () => child.bump())).toBe(1);
+      expect(child.count).toBe(2);
+    },
+  );
+
+  it('is named after its key, which is the name devtools gives its call', () => {
+    class Counter extends ClassyStore {
+      count = 0;
+      set: (value: number) => void;
+      constructor() {
+        super();
+        this.set = (value) => {
+          this.count = value;
+        };
+      }
+      bump = () => {
+        this.count++;
+      };
+    }
+    const counter = new Counter();
+    const keys: (string | symbol)[] = [];
+    setMethodHook((method, receiver, args, key) => {
+      keys.push(key);
+      return batch(() => Reflect.apply(method, receiver, args));
+    });
+    try {
+      counter.bump();
+      counter.set(5);
+    } finally {
+      setMethodHook(undefined);
+    }
+
+    expect(keys).toEqual(['bump', 'set']);
+    expect(counter.bump.name).toBe('bump');
+    expect(counter.set.name).toBe('set');
+    expect(counter.count).toBe(5);
+  });
+
+  it("taken from a snapshot is the function stored, not the store's method", () => {
+    class Counter extends ClassyStore {
+      count = 0;
+      bump = () => {
+        this.count++;
+        this.count++;
+      };
+    }
+    const counter = new Counter();
+
+    expect(snapshot(counter).bump).not.toBe(counter.bump);
+    expect(snapshot(counter).bump).toBe(snapshot(counter).bump);
+  });
+
+  // UNSPECIFIED: how many notifications a call taken from a snapshot sends.
+  it('called from a snapshot writes the live store, one notification per write', () => {
+    class Counter extends ClassyStore {
+      count = 0;
+      bump = () => {
+        this.count++;
+        this.count++;
+      };
+    }
+    const counter = new Counter();
+    const taken = snapshot(counter).bump;
+
+    expect(syncCalls(counter, taken)).toBe(2);
+    expect(counter.count).toBe(2);
+    expect(snapshot(counter).count).toBe(2);
   });
 });

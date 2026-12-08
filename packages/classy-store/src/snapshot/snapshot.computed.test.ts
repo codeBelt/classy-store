@@ -1,5 +1,5 @@
 import {describe, expect, it, mock} from 'bun:test';
-import {createClassyStore, subscribe} from '../core/core';
+import {ClassyStore, createClassyStore, subscribe} from '../core/core';
 import {snapshot} from './snapshot';
 
 /** Helper: flush the queueMicrotask-based batching. */
@@ -575,6 +575,50 @@ describe('computed getters — a getter that writes, on snapshots', () => {
     expect(other.n).toBe(1);
     expect(listener).toHaveBeenCalledTimes(1);
   });
+
+  it('builds a ClassyStore subclass inside a getter, on the live store and on a snapshot', () => {
+    class Item extends ClassyStore {
+      count: number;
+      constructor(readonly name: string) {
+        super();
+        this.count = this.name.length;
+      }
+      bump = () => {
+        this.count++;
+      };
+    }
+    class Shop extends ClassyStore {
+      name = 'shoe';
+      get item(): Item {
+        const item = new Item(this.name);
+        item.bump();
+        return item;
+      }
+    }
+    const shop = new Shop();
+    const listener = watch(shop);
+
+    const live = shop.item;
+    expect(live).toBeInstanceOf(Item);
+    expect(live.count).toBe(5);
+    expect(Object.isFrozen(live)).toBe(false);
+    expect(shop.item).toBe(live);
+    const fromSnapshot = snapshot(shop).item;
+    expect(fromSnapshot).toBeInstanceOf(Item);
+    expect(fromSnapshot.count).toBe(5);
+    expect(Object.isFrozen(fromSnapshot)).toBe(false);
+    expect(listener).not.toHaveBeenCalled();
+
+    // The store the getter built is a store of its own.
+    const itemListener = watch(live);
+    live.bump();
+    expect(itemListener).toHaveBeenCalledTimes(1);
+    expect(listener).not.toHaveBeenCalled();
+
+    shop.name = 'boots';
+    expect(shop.item.name).toBe('boots');
+    expect(snapshot(shop).item.count).toBe(6);
+  });
 });
 
 describe('computed getters — a snapshot getter that reaches the live store', () => {
@@ -697,6 +741,29 @@ describe('computed getters — a snapshot getter that reaches the live store', (
     });
 
     expect(outcome.result).toEqual(new TypeError(message('hits')));
+    expect(outcome.field).toBe(0);
+    expect(outcome.calls).toBe(0);
+  });
+
+  it('throws for an arrow method of its own ClassyStore subclass', () => {
+    const outcome = readOnSnapshot(() => {
+      class Model extends ClassyStore {
+        count = 0;
+        hits = 0;
+        touch = () => {
+          this.hits++;
+        };
+        get v(): number {
+          this.touch();
+          return this.count;
+        }
+      }
+      const store = new Model();
+      return {store, field: () => store.hits};
+    });
+
+    expect(outcome.result).toEqual(new TypeError(message('hits')));
+    expect(outcome.result).toBeInstanceOf(TypeError);
     expect(outcome.field).toBe(0);
     expect(outcome.calls).toBe(0);
   });
