@@ -23,6 +23,7 @@ Release 1.0.0, the first stable version. The public API and its behavior are now
 **Other changes**
 
 - `withHistory`: undo and redo remove top-level fields that the restored entry lacks, `undo()` steps back over an edit made in the same tick, and unchanged fields keep their identity.
+- `includes`, `indexOf` and `lastIndexOf` on a list in a store find an object by the object you pushed, its proxy or a snapshot of it, and run on the raw list, so a search of 1,000 rows takes about a microsecond instead of about a hundred. A snapshot kept in a list as a value is found only by itself, as in a plain array.
 - A delete of a key the object does not have notifies no one and keeps the snapshot.
 - The store keeps your objects in your objects, never its proxies, so a store placed in another by the object it was made from stays connected, and an object inside a container frozen through the store stays reactive.
 - Reading an object below a container that has left the store no longer hangs. A subscription on an object that left the store lasts while you hold the store, the object or the unsubscribe function.

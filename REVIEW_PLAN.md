@@ -237,7 +237,21 @@ commit. Its working results are in `review/stage-4/`.
 - The 1.0 changeset had no lines for T-08 to T-12. They are added with
   T-14's line in the commit after it.
 
-**Next:** T-15 (the searches, decision 6).
+- T-15 at `f1799c9`: a list's `includes`, `indexOf` and `lastIndexOf` find
+  an object in the store by any of its forms, and a snapshot kept as a value
+  by itself. The main entry is 4,354 bytes (193 over the 4,161 before,
+  against an estimate of 168), budget 4,442; against decision 4's estimates
+  it now runs 9 bytes over for the decisions done so far. Its timing was
+  not taken: the Spotlight indexer held the load average between 19 and 85,
+  and runs varied fivefold. T-16's timing run compares T-14, T-15 and T-16.
+- The guard refuses a `biome-ignore` comment in a test too; build the case
+  without it (T-15's hole is made with `delete`).
+- `54199e7`: the collector test that failed once in CI at `c00adcc` runs
+  its scenario again with fresh objects, up to three times, before it
+  fails. A leak still fails it.
+
+**Next:** T-16 (an object from another realm, decision 9), then
+checkpoint 3.
 
 The throwaway worktrees of the step 7 fixers are in the scratchpad, on the
 branches `step7/fix-spec`, `step7/fix-records` and `step7/fix-tasks`, which
