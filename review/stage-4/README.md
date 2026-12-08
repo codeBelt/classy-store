@@ -46,3 +46,30 @@ The two collection rows depend on what else runs in the process: in this
 full run `collection.has.primitive` is 1,383 ns on Bun, and 593 when it runs
 alone with `--only`, on the same code. Compare that row only with a run of
 the same kind.
+
+## Checkpoint 3: after the core fixes of step 3
+
+`core-bun-checkpoint-3.json` and `core-node-checkpoint-3.json` are the full
+core benchmark at `18c55bc`, after T-08 to T-16. Every ratio is inside its
+limit (the median, with the limit beside it):
+
+| Ratio           |  Bun | Limit | Node | Limit |
+| --------------- | ---: | ----: | ---: | ----: |
+| read            | 5.45 |    20 | 1.57 |   2.5 |
+| write           | 2.38 |   3.2 |  1.3 |   1.7 |
+| cached getter   | 12.8 |    41 | 3.35 |   5.3 |
+| cached snapshot | 7.04 |    10 | 1.42 |   1.8 |
+
+The read and cached-getter ratios fell with the table per prototype (T-09).
+The machine ran at a load average of 10 to 20 from other work during this
+run, so the spreads are wider than at checkpoint 2; compare its rows with a
+run on a quiet machine only by their ranges.
+
+The mutation run over `core.ts` and `ownership.ts`: 765 and 148 mutants,
+none unexplained. It found that the runs since T-08 had covered `core.ts`
+only, and that a check in `ownership.ts` had no test (`a0d2f6c`). The React
+compatibility suite passes on its four versions. `bun run test:coverage`
+(1,541 tests, every file at 100%), the typecheck, `bun run size` (the main
+entry 4,421 bytes, budget 4,510, ceiling 5,575) and `bun run check:floor`
+pass. The browser suite runs in CI only: Playwright's Chromium is not
+installed on this machine.

@@ -255,13 +255,22 @@ commit. Its working results are in `review/stage-4/`.
   the 4,354 before, against an estimate of 81), budget 4,508; against
   decision 4's estimates it now runs 7 bytes under for the decisions done
   so far. Its timing was not taken: other work held the machine at 95% CPU.
-- **The timings of T-15 and T-16 are owed.** Checkpoint 3 times T-14
-  (`6ccbe33`), T-15 (`f1799c9`) and T-16 together on a quiet machine, in
-  alternating rounds (`store.read`, `store.method`, `create.small`,
-  `create.rows`); T-16's condition is `create.small` and `create.rows`
-  inside the spread of T-15. Step 4 does not start before that passes.
+- The timings owed by T-15 and T-16 were taken in alternating rounds
+  against T-14 and T-15, on a machine still at a load average of 10 to 20
+  from other work. Every median of T-16 is inside T-15's spread on both
+  engines. On Bun `create.rows` read 7 and 11% above T-15 in two runs;
+  T-16 had made `isPlainObject()` larger, which can stop an engine
+  inlining it, and `18c55bc` moves the new check into a function of its
+  own (+2 bytes, budget 4,510). After it the gap was 4.6%, inside the
+  noise of that machine.
+- `a0d2f6c`: checkpoint 3's mutation run found a check in `ownership.ts`
+  with no test, because the runs since T-08 had covered `core.ts` only. A
+  task that changes `core.ts` runs mutation on `ownership.ts` too from now
+  on.
+- Checkpoint 3 passes at `18c55bc`: `review/stage-4/README.md` has its
+  figures. The browser suite runs in CI only.
 
-**Next:** checkpoint 3, then step 4 (getters, T-17 to T-23).
+**Next:** step 4, the getters (T-17 to T-23).
 
 The throwaway worktrees of the step 7 fixers are in the scratchpad, on the
 branches `step7/fix-spec`, `step7/fix-records` and `step7/fix-tasks`, which
