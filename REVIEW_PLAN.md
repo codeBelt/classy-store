@@ -277,7 +277,19 @@ commit. Its working results are in `review/stage-4/`.
   the orchestrating agent has read its diff against decision 10 and run
   every check and timing itself, one commit per task.
 
-**Next:** review and bring in T-17 and T-18, then T-19.
+- T-17 at `2ab4c6e`: the getter tests that guard the rewrite, all green on
+  T-16, with a differential fuzz for getters outside the store.
+- T-18 at `fe3a68b`: the snapshot layer keeps the memo map nested getters
+  fill, and a snapshot getter cycle throws `getter-cycle`. The main entry is
+  4,491 bytes (70 over, against an estimate of about 70), budget 4,581.
+  Mutation over `snapshot.ts`, `core.ts` and `ownership.ts`: none
+  unexplained. Four survivors on older code of `snapshot.ts` (a check that
+  spares a lookup per primitive element) got "Performance only" entries:
+  `snapshot.ts` had not been in a mutation run since checkpoint 2.
+- T-19 (one kind of getter dependency) is being built by a helper on
+  `stage4/t19`.
+
+**Next:** review and bring in T-19, then T-20 to T-23.
 
 The throwaway worktrees of the step 7 fixers are in the scratchpad, on the
 branches `step7/fix-spec`, `step7/fix-records` and `step7/fix-tasks`, which
