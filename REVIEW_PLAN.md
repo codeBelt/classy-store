@@ -208,10 +208,11 @@ commit. Its working results are in `review/stage-4/`.
   browser suite cannot run locally until it is downloaded again
   (`bunx playwright install chromium`, in `packages/classy-store`); CI runs
   it on every push.
-- **For the owner before step 10:** whether 1.0 ships the Solid adapter. The
-  owner raised it with the old session on 2026-11-25 and decided nothing;
-  the plan's fixed ground names all five frameworks, so step 10 keeps Solid
-  unless the owner says otherwise.
+- **Decided by the owner on 2026-12-08: 1.0 ships the Solid adapter.** Their
+  answer to "Should 1.0 ship the Solid adapter?" was "Keep Solid". They had
+  raised the question with the old session on 2026-11-25 without deciding
+  it. Step 10 keeps Solid and builds T-53 as planned; nothing is open for
+  the owner before step 10.
 
 - T-13 at `2a0e127`: the rows `own.method` and `own.fn.read`, with T-14's
   baselines in its message (Bun 132 and 18.0 ns, Node 218 and 32.9).
