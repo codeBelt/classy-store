@@ -1,7 +1,6 @@
 import {getVersion, snapshot, subscribe} from '../../storeRuntime';
 import type {Snapshot} from '../../types';
-import {cloneSnapshotValue} from '../cloneSnapshot/cloneSnapshot';
-import {findGetterDescriptor} from '../internal/internal';
+import {restoreState} from '../cloneSnapshot/cloneSnapshot';
 import {
   createUtilityStatus,
   type UtilityStatusSource,
@@ -76,40 +75,8 @@ export function withHistory<T extends object>(
     isDisposed: disposed,
   });
 
-  const live = proxyStore as Record<string, unknown>;
   // The store revision that the entry under the pointer describes.
   let recordedVersion = getVersion(proxyStore);
-
-  /** Getters and methods are behavior, not state; restoring leaves them alone. */
-  function isData(key: string): boolean {
-    return (
-      !findGetterDescriptor(proxyStore, key)?.get &&
-      typeof live[key] !== 'function'
-    );
-  }
-
-  /** Make the store's data fields match a recorded snapshot. */
-  function applySnapshot(snap: Snapshot<T>): void {
-    const recorded = snap as Record<string, unknown>;
-    const current = snapshot(proxyStore) as Record<string, unknown>;
-    const clones = new WeakMap<object, object>();
-    // A field that holds the store itself is restored as the store, not as a
-    // copy of it (decision 44).
-    clones.set(recorded, proxyStore);
-
-    // A field added after this snapshot was taken did not exist in it.
-    for (const key of Object.keys(current)) {
-      if (!Object.hasOwn(recorded, key) && isData(key)) delete live[key];
-    }
-    for (const key of Object.keys(recorded)) {
-      if (!isData(key)) continue;
-      // An untouched branch still has this exact snapshot. Leaving it alone
-      // keeps its identity, so selectors reading it stay quiet.
-      if (Object.hasOwn(current, key) && Object.is(current[key], recorded[key]))
-        continue;
-      live[key] = cloneSnapshotValue(recorded[key], clones);
-    }
-  }
 
   /** Append the store's current state as the newest history entry. */
   function record(): void {
@@ -132,7 +99,7 @@ export function withHistory<T extends object>(
     pointer = target;
     restoring++;
     try {
-      applySnapshot(history[pointer]);
+      restoreState(proxyStore, history[pointer], false);
     } finally {
       recordedVersion = getVersion(proxyStore);
       // The store's batched notification for this restore runs first.

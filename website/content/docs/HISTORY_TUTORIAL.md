@@ -347,7 +347,7 @@ const store = createClassyStore(new MyStore());
 const connection = devtools(store, {name: 'MyStore'});
 const history = withHistory(store);
 
-// DevTools receives batched updates, including undo/redo restores.
+// DevTools receives an entry for each change, including undo/redo restores.
 // A DevTools jump mutates the same store and can create a history entry.
 
 // When the owner is torn down:

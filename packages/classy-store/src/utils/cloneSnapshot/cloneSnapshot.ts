@@ -1,8 +1,10 @@
 import {
+  batch,
   originalSnapshotAccessor,
   originalSnapshotPrototype,
+  snapshot,
 } from '../../storeRuntime';
-import {canProxy} from '../internal/internal';
+import {canProxy, findPropertyDescriptor} from '../internal/internal';
 
 /**
  * Restore proxyable snapshot data as mutable objects, preserving prototypes.
@@ -51,4 +53,58 @@ export function cloneSnapshotValue(
   }
 
   return clone;
+}
+
+/**
+ * Whether `key` of the store is state the restore writes: a data property, or
+ * one the store does not have. An accessor and a function are behaviour, not
+ * state, so a restore never calls a setter and never touches a method.
+ */
+function isDataKey(store: object, key: string): boolean {
+  const descriptor = findPropertyDescriptor(store, key);
+  return (
+    !descriptor ||
+    ('value' in descriptor && typeof descriptor.value !== 'function')
+  );
+}
+
+/**
+ * Make the data fields of `store` match `state`, in one transaction, without
+ * calling an accessor or touching a method. Undo, redo and a DevTools jump
+ * share it (decisions 27 and 30). A data field missing from `state` is
+ * deleted, a field that still holds the same snapshot is left alone, and every
+ * other field is written with a mutable copy of the recorded value.
+ *
+ * @param store - The store proxy to restore.
+ * @param state - A snapshot the library recorded, or a state from outside it.
+ * @param fromOutside - `state` came from outside the library, such as JSON
+ *   the extension sent: it adds no field that the store does not have now.
+ */
+export function restoreState(
+  store: object,
+  state: object,
+  fromOutside: boolean,
+): void {
+  const live = store as Record<string, unknown>;
+  const recorded = state as Record<string, unknown>;
+  const current = snapshot(store) as Record<string, unknown>;
+  const clones = new WeakMap<object, object>();
+  // A field that holds the store itself is restored as the store, not as a
+  // copy of it (decision 44).
+  clones.set(recorded, store);
+  batch(() => {
+    // A field added after this state was taken did not exist in it.
+    for (const key of Object.keys(current)) {
+      if (!Object.hasOwn(recorded, key) && isDataKey(store, key))
+        delete live[key];
+    }
+    for (const key of Object.keys(recorded)) {
+      const has = Object.hasOwn(current, key);
+      if ((fromOutside && !has) || !isDataKey(store, key)) continue;
+      // An untouched branch still has this exact snapshot. Leaving it alone
+      // keeps its identity, so selectors reading it stay quiet.
+      if (has && Object.is(current[key], recorded[key])) continue;
+      live[key] = cloneSnapshotValue(recorded[key], clones);
+    }
+  });
 }

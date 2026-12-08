@@ -3,7 +3,7 @@ title: "DevTools Tutorial"
 description: "Connect Classy Store to Redux DevTools for inspection and time-travel debugging."
 ---
 
-`devtools()` connects a store proxy to the [Redux DevTools](https://github.com/reduxjs/redux-devtools) browser extension for state inspection and time-travel debugging. It sends an initial snapshot, then one entry per store method call, named after the method, and one `STORE_UPDATE` entry for the direct writes made in one task. Supported jump messages restore JSON data fields into the live store.
+`devtools()` connects a store proxy to the [Redux DevTools](https://github.com/reduxjs/redux-devtools) browser extension for state inspection and time-travel debugging. It sends an initial snapshot, then one entry per store method call, named after the method, and one `STORE_UPDATE` entry for the direct writes made in one task. A jump in the panel restores the state of that entry into the live store, in one transaction.
 
 [Try the DevTools example →](/examples/devtools/)
 
@@ -77,7 +77,7 @@ A store method sends one entry when the outermost call returns, named after the 
 
 ### 4. Time-travel
 
-Use a state/action jump in the DevTools timeline. The utility assigns the parsed data fields to the store, notifying its subscribers. Other utilities, including persistence and history, can observe these mutations too.
+Jump to an entry in the DevTools timeline. The store's data fields are made to match that entry's state in one transaction, so a synchronous subscriber is called once. Other utilities, including persistence and history, observe the jump like any other change.
 
 ### 5. Disconnect when done
 
@@ -119,7 +119,7 @@ A `DevtoolsHandle`, the same shape of handle that `persist()` and `withHistory()
 1. **Connect:** calls `window.__REDUX_DEVTOOLS_EXTENSION__.connect({name, ...})` with the options of the extension to create a DevTools connection.
 2. **Init:** sends the initial snapshot via `connection.init(snapshot(store))`.
 3. **Subscribe:** subscribes on the synchronous channel, `subscribe(store, ..., {sync: true})`. While at least one connection is open, the core hands each store method call to `devtools`, which runs it as one transaction and notes the key the method was read under. When the outermost method returns, the entry is sent with that name and one snapshot. Direct writes outside a method send one `STORE_UPDATE` entry per task, from a microtask.
-4. **Time-travel:** listens for `DISPATCH` messages from DevTools. For `JUMP_TO_STATE` and `JUMP_TO_ACTION`, it parses the state and assigns top-level data fields to the store proxy, skipping top-level getters and methods.
+4. **Time-travel:** listens for `DISPATCH` messages from DevTools and restores the state they name through the same restore that `withHistory` uses for undo and redo: one transaction, no setter called, no method touched. The jump itself is not sent back as an entry. `JUMP_TO_STATE`, `JUMP_TO_ACTION`, `RESET`, `COMMIT`, `ROLLBACK` and `IMPORT_STATE` are handled.
 5. **Dispose:** unsubscribes from the store and removes the DevTools message listener.
 
 ## Use Cases
@@ -187,34 +187,38 @@ function App() {
 
 ## Time-Travel Details
 
-When you click a previous state in the DevTools timeline, the extension sends a message like:
+When you click a previous entry in the DevTools timeline, the extension sends a message like:
 
 ```json
 {
   "type": "DISPATCH",
-  "payload": {"type": "JUMP_TO_STATE"},
+  "payload": {"type": "JUMP_TO_ACTION", "actionId": 1},
   "state": "{\"count\": 0, \"step\": 1}"
 }
 ```
 
-The `devtools()` utility:
+`devtools()` keeps the snapshots it sent, up to `maxAge` of them (50 by default), under the id the extension gives each entry. A jump to one of them restores that snapshot exactly, so a `Date`, a class instance or a reactive collection keeps its type. A jump to an entry that is no longer kept, or that this session did not send, restores the JSON `state` instead: data, not class instances, and a `Date` comes back as its string. When `actionsDenylist` or `actionsAllowlist` is set, the extension drops some entries and its ids no longer match the ones counted here, so every jump restores the JSON.
 
-1. Parses `message.state` via `JSON.parse()`.
-2. Iterates over the keys of the parsed state.
-3. **Skips getters** — detected via `findGetterDescriptor()` on the prototype chain. Getters like `doubled` are computed values that recompute from the restored data automatically.
-4. **Skips methods** — detected via `typeof value === 'function'`.
-5. Assigns data properties directly to the store proxy: `proxy[key] = value`.
-6. The SET trap fires, triggers reactivity, and your components update.
+The restore makes the store's data fields match the state:
 
-During time-travel, the utility suppresses the batched notification for the jump. A local write in that same batch can also be absent from the DevTools timeline.
+1. A data field missing from the state is deleted.
+2. A field that still holds the same snapshot is left alone, so its subscribers and selectors stay quiet.
+3. Every other data field is written with a mutable copy of the state's value.
+4. Getters, setters and methods are skipped: a getter recomputes from the restored data, and no setter is called.
+5. JSON from the extension adds no field that the store does not have, and a `__proto__` key is dropped at every depth.
 
-Restoration replaces nested values with their parsed JSON. A nested object's
-methods are lost, and a serialized nested getter becomes an ordinary data field.
-Dates, custom class instances, and reactive collections also lose their original
-types. Store fields missing from the received state keep their live values.
-Use JSON-compatible data for time travel. Persistence transforms apply only to
-storage restoration. The supported dispatch commands are `JUMP_TO_STATE` and
-`JUMP_TO_ACTION`.
+The whole restore is one transaction. It is not sent back as an entry, but an edit made right after it, in the same tick, is. A restore that throws, such as one that has to delete a property that cannot be deleted, is logged with `console.error`; the panel then shows the entry it jumped to until the next entry arrives. A state that is not a JSON object changes nothing.
+
+The panel's other buttons:
+
+| Message        | What `devtools()` does                                                      |
+| -------------- | --------------------------------------------------------------------------- |
+| `RESET`        | Restores the state at `devtools()` time and starts the panel again from it  |
+| `COMMIT`       | Starts the panel again from the current state; the store does not change    |
+| `ROLLBACK`     | Restores the committed state the extension sends and starts the panel again |
+| `IMPORT_STATE` | Restores the last state of the imported history and sends that history back |
+
+Persistence transforms apply only to storage restoration.
 
 ## Quick Reference
 

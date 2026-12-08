@@ -1,5 +1,10 @@
-import {afterEach, describe, expect, it, mock} from 'bun:test';
-import {createClassyStore, installedMethodHook} from '../../core/core';
+import {afterEach, describe, expect, it, mock, spyOn} from 'bun:test';
+import {
+  createClassyStore,
+  installedMethodHook,
+  subscribe,
+} from '../../core/core';
+import {snapshot} from '../../snapshot/snapshot';
 import {type DevtoolsHandle, devtools} from './devtools';
 
 /** Flush the queueMicrotask-based batching. */
@@ -790,5 +795,363 @@ describe('devtools: entries named after the method', () => {
     });
     handle.dispose();
     expect(typeof handle.dispose).toBe('function');
+  });
+});
+
+// ── Time travel (decision 27) ────────────────────────────────────────────────
+
+/** A message the extension sends when the user moves in its panel. */
+function dispatch(
+  record: {listener: ((message: unknown) => void) | null},
+  payload: Record<string, unknown>,
+  state?: unknown,
+) {
+  record.listener?.({
+    type: 'DISPATCH',
+    payload,
+    state: state === undefined ? undefined : JSON.stringify(state),
+  });
+}
+
+class Profile {
+  name = 'a';
+  age = 1;
+  when = new Date(0);
+  rename(name: string) {
+    this.name = name;
+  }
+  setWhen(when: Date) {
+    this.when = when;
+  }
+}
+
+describe('devtools: time travel', () => {
+  afterEach(() => {
+    deleteExtension();
+  });
+
+  it('restores a jump in one transaction: a synchronous subscriber is called once', () => {
+    const sent = fakeExtension();
+    const store = createClassyStore({a: 1, b: 2, c: 3});
+    connect(store);
+    const seen = mock(() => {});
+    subscribe(store, seen, {sync: true});
+
+    dispatch(sent[0], {type: 'JUMP_TO_STATE'}, {a: 7, b: 8, c: 9});
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect({...store}).toEqual({a: 7, b: 8, c: 9});
+  });
+
+  it('adds no field from JSON that the store does not have, and drops __proto__ at every depth', () => {
+    const sent = fakeExtension();
+    const store = createClassyStore({name: 'a', inner: {n: 1}});
+    connect(store);
+
+    sent[0].listener?.({
+      type: 'DISPATCH',
+      payload: {type: 'JUMP_TO_STATE'},
+      state:
+        '{"name":"b","added":1,"__proto__":{"root":1},"inner":{"n":2,"__proto__":{"deep":1}}}',
+    });
+    expect(store.name).toBe('b');
+    expect(store.inner.n).toBe(2);
+    expect(Object.hasOwn(store, 'added')).toBe(false);
+    expect(Object.keys(store.inner)).toEqual(['n']);
+    expect(Object.getPrototypeOf(store.inner)).toBe(Object.prototype);
+    expect(Object.getPrototypeOf(store)).toBe(Object.prototype);
+  });
+
+  it('calls no setter-only accessor named in the state', () => {
+    const sent = fakeExtension();
+    const calls: unknown[] = [];
+    class Store {
+      count = 0;
+      set level(value: unknown) {
+        calls.push(value);
+      }
+    }
+    const store = createClassyStore(new Store());
+    connect(store);
+
+    dispatch(sent[0], {type: 'JUMP_TO_STATE'}, {count: 3, level: 9});
+    expect(store.count).toBe(3);
+    expect(calls).toEqual([]);
+  });
+
+  it('restores the snapshot this session sent for a known id, so a Date stays a Date', () => {
+    const sent = fakeExtension();
+    const profile = createClassyStore(new Profile());
+    connect(profile);
+    profile.setWhen(new Date(5));
+    profile.rename('b');
+
+    delete (profile as Partial<Profile>).age;
+
+    // Entry 1 is setWhen; the extension also sends its JSON, which is ignored.
+    dispatch(sent[0], {type: 'JUMP_TO_ACTION', actionId: 1}, sent[0].states[0]);
+    expect(profile.when).toBeInstanceOf(Date);
+    expect(profile.when.getTime()).toBe(5);
+    expect(profile.name).toBe('a');
+    // A field deleted since is put back: the state is the library's own.
+    expect(profile.age).toBe(1);
+
+    dispatch(sent[0], {type: 'JUMP_TO_STATE', actionId: 0}, {});
+    expect(profile.when.getTime()).toBe(0);
+  });
+
+  it('restores data from JSON for an id it does not know', () => {
+    const sent = fakeExtension();
+    const profile = createClassyStore(new Profile());
+    connect(profile);
+
+    dispatch(
+      sent[0],
+      {type: 'JUMP_TO_ACTION', actionId: 40},
+      {name: 'json', age: 3, when: new Date(7)},
+    );
+    expect(profile.name).toBe('json');
+    expect(profile.when).toBe(new Date(7).toJSON() as unknown as Date);
+  });
+
+  it('deletes a data field missing from the state, and keeps a method', () => {
+    const sent = fakeExtension();
+    const store = createClassyStore<{
+      name: string;
+      age?: number;
+      bump: () => void;
+    }>({
+      name: 'a',
+      age: 1,
+      bump() {
+        this.name += '!';
+      },
+    });
+    connect(store);
+
+    dispatch(sent[0], {type: 'JUMP_TO_STATE'}, {name: 'b'});
+    expect(Object.keys(store)).toEqual(['name', 'bump']);
+    store.bump();
+    expect(store.name).toBe('b!');
+  });
+
+  it('sends an edit made in the same tick as a jump, and not the jump itself', async () => {
+    const sent = fakeExtension();
+    const store = createClassyStore({count: 0});
+    connect(store);
+
+    dispatch(sent[0], {type: 'JUMP_TO_STATE'}, {count: 5});
+    expect(sent[0].types).toEqual([]);
+    store.count = 6;
+    await Promise.resolve();
+    expect(sent[0].types).toEqual(['STORE_UPDATE']);
+    expect(sent[0].states[0]).toEqual({count: 6});
+  });
+
+  it('changes nothing for a malformed state or one that is not an object', () => {
+    const sent = fakeExtension();
+    const store = createClassyStore({count: 5});
+    connect(store);
+    const seen = mock(() => {});
+    subscribe(store, seen, {sync: true});
+
+    for (const state of ['not json', '5', 'null', '[1]', '"text"']) {
+      sent[0].listener?.({
+        type: 'DISPATCH',
+        payload: {type: 'JUMP_TO_STATE'},
+        state,
+      });
+    }
+    sent[0].listener?.({
+      type: 'DISPATCH',
+      payload: {type: 'JUMP_TO_STATE'},
+      state: 7,
+    });
+    sent[0].listener?.({type: 'DISPATCH'});
+    expect(store.count).toBe(5);
+    expect(seen).not.toHaveBeenCalled();
+  });
+
+  it('logs a restore that throws with console.error, and sends nothing', () => {
+    const sent = fakeExtension();
+    const raw = {count: 0};
+    Object.defineProperty(raw, 'fixed', {
+      value: 1,
+      enumerable: true,
+      writable: true,
+      configurable: false,
+    });
+    const store = createClassyStore(raw);
+    connect(store);
+    const logged = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      dispatch(sent[0], {type: 'JUMP_TO_STATE'}, {count: 3});
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(logged.mock.calls[0][0]).toBeInstanceOf(TypeError);
+    } finally {
+      logged.mockRestore();
+    }
+    expect(store.count).toBe(0);
+    expect(sent[0].types).toEqual([]);
+  });
+
+  it('keeps 50 sent snapshots by default', () => {
+    const sent = fakeExtension();
+    const profile = createClassyStore(new Profile());
+    connect(profile);
+    for (let at = 1; at <= 50; at++) profile.setWhen(new Date(at));
+
+    dispatch(sent[0], {type: 'JUMP_TO_ACTION', actionId: 1}, {});
+    expect(profile.when.getTime()).toBe(1);
+    dispatch(
+      sent[0],
+      {type: 'JUMP_TO_ACTION', actionId: 0},
+      {name: 'a', age: 1, when: new Date(0)},
+    );
+    expect(typeof profile.when).toBe('string');
+  });
+
+  it('keeps no more than maxAge sent snapshots for an exact jump', () => {
+    const sent = fakeExtension();
+    const profile = createClassyStore(new Profile());
+    connect(profile, {maxAge: 2});
+    profile.setWhen(new Date(1));
+    profile.setWhen(new Date(2));
+
+    // Ids 1 and 2 are kept; the state at connect, id 0, is not.
+    dispatch(sent[0], {type: 'JUMP_TO_ACTION', actionId: 1}, {});
+    expect(profile.when.getTime()).toBe(1);
+    dispatch(
+      sent[0],
+      {type: 'JUMP_TO_ACTION', actionId: 0},
+      {name: 'a', age: 1, when: new Date(0)},
+    );
+    expect(profile.when).toBe(new Date(0).toJSON() as unknown as Date);
+  });
+
+  it('restores from JSON when a deny or allow list may keep the ids of the extension apart', () => {
+    for (const filter of [{actionsDenylist: 'x'}, {actionsAllowlist: 'x'}]) {
+      const sent = fakeExtension();
+      const profile = createClassyStore(new Profile());
+      connect(profile, filter);
+      profile.setWhen(new Date(3));
+      dispatch(
+        sent.at(-1) as (typeof sent)[number],
+        {type: 'JUMP_TO_ACTION', actionId: 0},
+        {name: 'a', age: 1, when: new Date(0)},
+      );
+      expect(typeof profile.when).toBe('string');
+    }
+  });
+
+  it('RESET restores the state at connect and starts the panel again from it', () => {
+    const sent = fakeExtension();
+    const profile = createClassyStore(new Profile());
+    connect(profile);
+    profile.rename('b');
+    profile.setWhen(new Date(9));
+    delete (profile as Partial<Profile>).age;
+
+    dispatch(sent[0], {type: 'RESET'});
+    expect(profile.name).toBe('a');
+    expect(profile.when.getTime()).toBe(0);
+    expect(profile.age).toBe(1);
+    expect(sent[0].inits).toHaveLength(2);
+    expect(sent[0].inits[1]).toEqual(snapshot(profile));
+    // The ids start again: entry 1 is the next method.
+    profile.rename('c');
+    dispatch(sent[0], {type: 'JUMP_TO_ACTION', actionId: 0}, {});
+    expect(profile.name).toBe('a');
+    dispatch(sent[0], {type: 'JUMP_TO_ACTION', actionId: 1}, {});
+    expect(profile.name).toBe('c');
+    // Entry 2 of the panel before the reset is not kept.
+    dispatch(sent[0], {type: 'JUMP_TO_ACTION', actionId: 2}, {name: 'json'});
+    expect(profile.name).toBe('json');
+    expect(Object.hasOwn(profile, 'when')).toBe(false);
+  });
+
+  it('COMMIT starts the panel again from the current state, and changes nothing', () => {
+    const sent = fakeExtension();
+    const profile = createClassyStore(new Profile());
+    connect(profile);
+    profile.rename('b');
+    const seen = mock(() => {});
+    subscribe(profile, seen, {sync: true});
+
+    dispatch(sent[0], {type: 'COMMIT'}, {name: 'ignored'});
+    expect(seen).not.toHaveBeenCalled();
+    expect(sent[0].inits).toEqual([sent[0].inits[0], snapshot(profile)]);
+    profile.rename('c');
+    dispatch(sent[0], {type: 'JUMP_TO_ACTION', actionId: 0}, {});
+    expect(profile.name).toBe('b');
+  });
+
+  it('ROLLBACK restores the state the extension sends and starts the panel again from it', () => {
+    const sent = fakeExtension();
+    const profile = createClassyStore(new Profile());
+    connect(profile);
+    profile.rename('b');
+
+    dispatch(
+      sent[0],
+      {type: 'ROLLBACK'},
+      {name: 'committed', age: 4, added: 1},
+    );
+    expect(profile.name).toBe('committed');
+    expect(profile.age).toBe(4);
+    expect(Object.hasOwn(profile, 'added')).toBe(false);
+    expect(sent[0].inits).toHaveLength(2);
+    expect(sent[0].inits[1]).toEqual(snapshot(profile));
+  });
+
+  it('IMPORT_STATE restores the last computed state and sends the lifted state back', () => {
+    const sent = fakeExtension();
+    const profile = createClassyStore(new Profile());
+    connect(profile);
+    profile.rename('b');
+    const lifted = {
+      nextActionId: 3,
+      computedStates: [
+        {state: {name: 'x'}},
+        {state: {name: 'imported', age: 9, added: 1}},
+      ],
+    };
+
+    dispatch(sent[0], {type: 'IMPORT_STATE', nextLiftedState: lifted});
+    expect(profile.name).toBe('imported');
+    expect(profile.age).toBe(9);
+    expect(Object.hasOwn(profile, 'added')).toBe(false);
+    expect(sent[0].types.at(-1)).toBeNull();
+    expect(sent[0].states.at(-1)).toBe(lifted);
+
+    // The snapshots kept before the import are gone; ids go on from the import.
+    dispatch(sent[0], {type: 'JUMP_TO_ACTION', actionId: 1}, {name: 'json'});
+    expect(profile.name).toBe('json');
+    profile.rename('after');
+    profile.rename('later');
+    dispatch(sent[0], {type: 'JUMP_TO_ACTION', actionId: 3}, {});
+    expect(profile.name).toBe('after');
+  });
+
+  it('IMPORT_STATE without a next id keeps no snapshot from then on', () => {
+    const sent = fakeExtension();
+    const profile = createClassyStore(new Profile());
+    connect(profile);
+
+    dispatch(sent[0], {
+      type: 'IMPORT_STATE',
+      nextLiftedState: {computedStates: 'not a list'},
+    });
+    expect(profile.name).toBe('a');
+    profile.setWhen(new Date(4));
+    profile.setWhen(new Date(5));
+    dispatch(
+      sent[0],
+      {type: 'JUMP_TO_ACTION', actionId: 1},
+      {name: 'a', age: 1, when: new Date(4)},
+    );
+    expect(typeof profile.when).toBe('string');
+
+    dispatch(sent[0], {type: 'IMPORT_STATE'});
+    expect(profile.name).toBe('a');
   });
 });
