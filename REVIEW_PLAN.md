@@ -305,14 +305,30 @@ commit. Its working results are in `review/stage-4/`.
   arguments was timed and not kept (Node -2%, Bun +3.6% on the rows). The
   main entry is 4,541 bytes (+50, against an estimate of about 100),
   budget 4,632. Mutation: none unexplained on `core.ts` or `ownership.ts`.
-- T-20 to T-23 are being built by a helper on the branch `stage4/t20-t23`
-  from `d47b3b0`, with its prompt beside the brief's notes: the stamp check
-  stays first in `evaluateComputed`, nothing new runs on the `get` trap
-  unless a getter runs, and a read-path timing after T-22. T-24 follows,
-  then checkpoint 4.
+- T-20 to T-23 at `8dde80b`, `ff0eab3`, `f11c4a7` and `32c49ec`, built by
+  one helper and brought in unchanged, each with its budget line, its
+  changeset line and a review note. T-20: a getter that reads a getter
+  which threw records it, on both layers. T-21: a getter that writes its
+  own object throws `getter-write` on the live store, at the top of each
+  write trap, so a write that changes nothing throws too. T-22: the same
+  on a snapshot, in code that is not strict as well. T-23: while a
+  snapshot getter runs, its live node has a frame on the tracker stack,
+  so a write that reaches it by another path throws. Spec row 1587 (the
+  unspecified table) now names the tests that let a getter write a child
+  or a nested getter write the root. The main entry is 4,686 bytes
+  (+145 for the four, against estimates of 146), budget 4,780. The batch
+  timed against `d47b3b0` in three alternating rounds: every row inside
+  the spread on both engines. Mutation on `core.ts`, `ownership.ts` and
+  `snapshot.ts` at `32c49ec`: none unexplained. The persist test
+  "automatic debounced writes report rejection and recover on the next
+  edit" failed once under the runner's load and marked an entry stale;
+  applied by hand the mutant passed the suite three times, so the entry
+  stays. That test is timing-bound and may do it again.
+- T-24 (the `has` and `ownKeys` traps, decision 7) is being built by a
+  helper on the branch `stage4/t24` from `32c49ec`. Checkpoint 4 follows.
 
-**Next:** review the helper's four commits against decision 10, time and
-check each, and bring them in one per task; then T-24 and checkpoint 4.
+**Next:** review T-24 against decisions 7 and 10, check and time it, bring
+it in, then checkpoint 4.
 
 The throwaway worktrees of the step 7 fixers are in the scratchpad, on the
 branches `step7/fix-spec`, `step7/fix-records` and `step7/fix-tasks`, which
