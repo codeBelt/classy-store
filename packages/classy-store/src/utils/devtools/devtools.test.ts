@@ -1222,3 +1222,151 @@ describe('devtools: enabled by default only where NODE_ENV says development', ()
     expect(sent).toHaveLength(1);
   });
 });
+
+// ── The root store's getter values (decisions 27 and 43) ─────────────────────
+
+class Base {
+  get label() {
+    return `${(this as unknown as Cart).owner}'s cart`;
+  }
+}
+
+class Line {
+  n = 4;
+  get half() {
+    return this.n / 2;
+  }
+}
+
+class Cart extends Base {
+  owner = 'ann';
+  price = 3;
+  qty = 2;
+  line = createClassyStore(new Line());
+  get total() {
+    return this.price * this.qty;
+  }
+  get broken(): number {
+    throw new Error(`no discount for ${this.owner}`);
+  }
+  setQty(qty: number) {
+    this.qty = qty;
+  }
+}
+
+describe('devtools: the values of the root store class getters', () => {
+  afterEach(() => {
+    deleteExtension();
+  });
+
+  it('adds each getter of the root, inherited ones too, beside the fields; nested objects go as they are', () => {
+    const sent = fakeExtension();
+    const cart = createClassyStore(new Cart());
+    connect(cart);
+    cart.setQty(5);
+
+    const expected = {
+      owner: 'ann',
+      price: 3,
+      qty: 5,
+      line: {n: 4},
+      total: 15,
+      broken: 'Error: no discount for ann',
+      label: "ann's cart",
+    };
+    expect(JSON.parse(JSON.stringify(sent[0].states[0]))).toEqual(expected);
+    expect(JSON.parse(JSON.stringify(sent[0].inits[0]))).toEqual({
+      ...expected,
+      qty: 2,
+      total: 6,
+    });
+    // The nested store is its snapshot, without its getter's value.
+    expect((sent[0].states[0] as {line: unknown}).line).toBe(
+      snapshot(cart).line,
+    );
+  });
+
+  it('sends the entry when a getter throws, with its error text', () => {
+    const sent = fakeExtension();
+    const cart = createClassyStore(new Cart());
+    connect(cart);
+    cart.owner = 'bob';
+    cart.setQty(1);
+
+    expect(sent[0].types).toEqual(['setQty']);
+    expect((sent[0].states[0] as {broken: string}).broken).toBe(
+      'Error: no discount for bob',
+    );
+  });
+
+  it('sends the snapshot itself for a root without class getters', async () => {
+    const sent = fakeExtension();
+    const store = createClassyStore({
+      n: 1,
+      get twice() {
+        return this.n * 2;
+      },
+    });
+    const before = snapshot(store);
+    connect(store);
+    expect(sent[0].inits[0]).toBe(before);
+    store.n = 2;
+    await Promise.resolve();
+    expect(sent[0].states[0]).toBe(snapshot(store));
+    // A getter of an object literal is an own accessor of the snapshot.
+    expect(JSON.stringify(sent[0].states[0])).toBe('{"n":2,"twice":4}');
+  });
+
+  it('connects a root without a prototype', () => {
+    const sent = fakeExtension();
+    const raw = Object.assign(Object.create(null) as {n: number}, {n: 1});
+    const store = createClassyStore(raw);
+    connect(store);
+    expect(sent[0].inits[0]).toBe(snapshot(store));
+  });
+
+  it('returns for a class store that holds itself, and sends the root once more under the field', () => {
+    const sent = fakeExtension();
+    class Node {
+      n = 1;
+      self: unknown = null;
+      get double() {
+        return this.n * 2;
+      }
+      setN(n: number) {
+        this.n = n;
+      }
+    }
+    const node = createClassyStore(new Node());
+    node.self = node;
+    connect(node);
+    node.setN(2);
+
+    const state = sent[0].states[0] as {
+      n: number;
+      double: number;
+      self: unknown;
+    };
+    expect(state.n).toBe(2);
+    expect(state.double).toBe(4);
+    expect(Object.keys(state)).toEqual(['n', 'self', 'double']);
+    expect(state.self).toBe(snapshot(node));
+  });
+
+  it('restores the fields from JSON that carries the getter values back, and adds no key', () => {
+    const sent = fakeExtension();
+    const cart = createClassyStore(new Cart());
+    connect(cart);
+    const first = JSON.stringify(sent[0].inits[0]);
+    cart.setQty(7);
+
+    sent[0].listener?.({
+      type: 'DISPATCH',
+      payload: {type: 'JUMP_TO_STATE'},
+      state: first,
+    });
+    expect(cart.qty).toBe(2);
+    expect(cart.total).toBe(6);
+    expect(Object.keys(cart)).toEqual(['owner', 'price', 'qty', 'line']);
+  });
+});

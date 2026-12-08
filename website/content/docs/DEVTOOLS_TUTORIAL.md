@@ -54,23 +54,23 @@ import {devtools} from '@codebelt/classy-store/utils';
 const connection = devtools(counterStore, {name: 'CounterStore'});
 ```
 
-Open the Redux DevTools panel in your browser. Select `CounterStore` to inspect the initial snapshot, `count: 0` and `step: 1`. The panel shows the data fields only, not computed values such as the `doubled` getter: a snapshot carries class getters on its prototype, and the panel serialises its own keys.
+Open the Redux DevTools panel in your browser. Select `CounterStore` to inspect the initial state, `count: 0`, `step: 1` and `doubled: 0`. The panel shows the getter values of the root store only: `devtools()` adds the value of each class getter of the store it was given beside the fields, and a getter that throws shows its error text instead. The getter values of a nested store or class instance are not shown, because a snapshot carries class getters on its prototype and the panel serialises own keys.
 
 ### 3. Mutate and observe
 
 ```ts
 counterStore.increment();
-// increment: count 1, step 1.
+// increment: count 1, step 1, doubled 2.
 
 counterStore.setStep(5);
 counterStore.increment();
-// setStep: count 1, step 5.
-// increment: count 6, step 5.
+// setStep: count 1, step 5, doubled 2.
+// increment: count 6, step 5, doubled 12.
 
 counterStore.count = 10;
 counterStore.step = 2;
 await Promise.resolve();
-// One STORE_UPDATE for both direct writes: count 10, step 2.
+// One STORE_UPDATE for both direct writes: count 10, step 2, doubled 20.
 ```
 
 A store method sends one entry when the outermost call returns, named after the key the method was first read under: a method that calls another sends one entry, under the outer name. An arrow function held in a field is named after its field the same way, even where its own `name` is empty. A function held under two keys has the name of the key that was read first: after `store.b = store.a`, a call of `store.b()` is named `a`. Direct writes outside a method send one `STORE_UPDATE` entry per task, from a microtask, so a loop of writes takes one snapshot. A direct write still waiting when a method returns is part of the method's entry.

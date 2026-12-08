@@ -295,6 +295,7 @@ so the first column of both tables holds the commit's subject.
 | feat(devtools): name entries after the method, through a hook in the core                        | `./utils`       |          3,295 |      3,361 |
 | feat(devtools): make a jump exact, through one restore shared with withHistory                   | `./utils`       |          3,545 |      3,616 |
 | feat(devtools): turn it on by default only where NODE_ENV says development                       | `./utils`       |          3,555 |      3,627 |
+| feat(devtools): send the root store's class getter values                                        | `./utils`       |          3,656 |      3,730 |
 
 ## Changes to the tooling
 

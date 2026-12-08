@@ -138,6 +138,36 @@ export function devtools<T extends object>(
   let nextId = 0;
   const initial = snapshot(proxyStore);
 
+  // A snapshot carries class getters on its prototype, so the extension's
+  // serialiser does not see them (decision 43). The panel gets the values of
+  // the root's class getters beside its fields, listed once here; a getter
+  // that throws shows its error and the entry is still sent. Nested objects,
+  // and a root without class getters, go as they are.
+  const getters: string[] = [];
+  for (
+    let proto = Object.getPrototypeOf(proxyStore);
+    proto && proto !== Object.prototype;
+    proto = Object.getPrototypeOf(proto)
+  ) {
+    for (const key of Object.getOwnPropertyNames(proto)) {
+      if (Object.getOwnPropertyDescriptor(proto, key)?.get) getters.push(key);
+    }
+  }
+
+  /** What the panel is sent for a snapshot. */
+  function shown(state: object): object {
+    if (!getters.length) return state;
+    const copy: Record<string, unknown> = {...state};
+    for (const key of getters) {
+      try {
+        copy[key] = (state as Record<string, unknown>)[key];
+      } catch (error) {
+        copy[key] = String(error);
+      }
+    }
+    return copy;
+  }
+
   /** Keep a sent snapshot under the next id, and drop one past `maxAge`. */
   function keep(state: object): object {
     sent.set(nextId, state);
@@ -150,11 +180,11 @@ export function devtools<T extends object>(
   function init(): void {
     sent.clear();
     nextId = 0;
-    connection.init(keep(snapshot(proxyStore)));
+    connection.init(shown(keep(snapshot(proxyStore))));
   }
 
   function send(type: string): void {
-    connection.send({type}, keep(snapshot(proxyStore)));
+    connection.send({type}, shown(keep(snapshot(proxyStore))));
   }
 
   init();
