@@ -25,5 +25,41 @@
     "replacement": "descriptor.value",
     "occurrence": 1,
     "reason": "Same behaviour: the key comes from Object.getOwnPropertySymbols() of the same frozen snapshot a line above, so Object.getOwnPropertyDescriptor() always returns a descriptor there. The optional chain is there for the type checker, which types the descriptor as possibly undefined."
+  },
+  {
+    "file": "src/snapshot/snapshot.ts",
+    "scope": "createSnapshotRecursive",
+    "mutator": "ConditionalExpression",
+    "original": "typeof value === 'object' && value !== null",
+    "replacement": "true",
+    "occurrence": 1,
+    "reason": "Performance only: a primitive or null element is never a child node, so snapshotValue() finds no child under its index and returns the value as it is. The check saves the String() of the index and the map lookup for every element of a list of primitives."
+  },
+  {
+    "file": "src/snapshot/snapshot.ts",
+    "scope": "createSnapshotRecursive",
+    "mutator": "ConditionalExpression",
+    "original": "typeof value === 'object'",
+    "replacement": "true",
+    "occurrence": 1,
+    "reason": "Performance only: a primitive or null element is never a child node, so snapshotValue() finds no child under its index and returns the value as it is. The check saves the String() of the index and the map lookup for every element of a list of primitives."
+  },
+  {
+    "file": "src/snapshot/snapshot.ts",
+    "scope": "createSnapshotRecursive",
+    "mutator": "LogicalOperator",
+    "original": "typeof value === 'object' && value !== null",
+    "replacement": "typeof value === 'object' || value !== null",
+    "occurrence": 1,
+    "reason": "Performance only: a primitive or null element is never a child node, so snapshotValue() finds no child under its index and returns the value as it is. The check saves the String() of the index and the map lookup for every element of a list of primitives."
+  },
+  {
+    "file": "src/snapshot/snapshot.ts",
+    "scope": "createSnapshotRecursive",
+    "mutator": "ConditionalExpression",
+    "original": "value !== null",
+    "replacement": "true",
+    "occurrence": 1,
+    "reason": "Performance only: a primitive or null element is never a child node, so snapshotValue() finds no child under its index and returns the value as it is. The check saves the String() of the index and the map lookup for every element of a list of primitives."
   }
 ]

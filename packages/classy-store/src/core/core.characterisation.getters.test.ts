@@ -234,16 +234,15 @@ describe('nested getters, three levels deep, on snapshots', () => {
     expect(runs).toEqual({a: 1, b: 1, c: 1});
   });
 
-  // FINDING: the first nested read keeps only the outermost getter memoized for the next snapshot.
-  // Each outer evaluation replaces the memo map that the getters under it had just filled.
-  it('re-runs the two inner getters, not the outermost, on the next snapshot after an unrelated write', () => {
+  // Decision 10 (finding 37): the first nested read keeps every level memoized for the next snapshot.
+  it('runs no level again on the next snapshot after an unrelated write', () => {
     const {store, runs} = createChain();
     expect(snapshot(store).c).toBe(4);
 
     store.unrelated = 1;
 
     expect(snapshot(store).c).toBe(4);
-    expect(runs).toEqual({a: 2, b: 2, c: 1});
+    expect(runs).toEqual({a: 1, b: 1, c: 1});
   });
 
   it('runs nothing on the snapshot after that one', () => {
@@ -255,11 +254,11 @@ describe('nested getters, three levels deep, on snapshots', () => {
     store.unrelated = 2;
 
     expect(snapshot(store).c).toBe(4);
-    expect(runs).toEqual({a: 2, b: 2, c: 1});
+    expect(runs).toEqual({a: 1, b: 1, c: 1});
   });
 
-  // FINDING: an inner getter's result changes identity on the next snapshot if an outer getter was read first.
-  it('gives an inner getter result a new identity on the next snapshot when the outer getter was read first', () => {
+  // Decision 10 (finding 37): an inner getter's result keeps its identity also when an outer getter was read first.
+  it('keeps the inner getter result identity on the next snapshot when the outer getter was read first', () => {
     class Numbers {
       values = [1, 2, 3];
       theme = 'dark';
@@ -279,7 +278,7 @@ describe('nested getters, three levels deep, on snapshots', () => {
 
     store.theme = 'light';
 
-    expect(snapshot(store).large).not.toBe(large);
+    expect(snapshot(store).large).toBe(large);
     expect(snapshot(store).large).toEqual([2, 3]);
   });
 
@@ -318,16 +317,16 @@ describe('nested getters, three levels deep, on snapshots', () => {
 
   it('skips the outer levels when a memoized inner getter recomputes to the same result', () => {
     const {store, runs} = createThresholdChain();
-    // Two snapshot reads leave all three levels memoized (see the FINDING above).
+    // The first snapshot read leaves all three levels memoized.
     expect(snapshot(store).c).toBe('yes!');
     store.count = 2;
     expect(snapshot(store).c).toBe('yes!');
-    expect(runs).toEqual({a: 2, b: 2, c: 1});
+    expect(runs).toEqual({a: 2, b: 1, c: 1});
 
     store.count = 3;
 
     expect(snapshot(store).c).toBe('yes!');
-    expect(runs).toEqual({a: 3, b: 2, c: 1});
+    expect(runs).toEqual({a: 3, b: 1, c: 1});
   });
 
   it('recomputes for an older snapshot read after a newer one, and again for the snapshot after it', () => {
@@ -1121,12 +1120,16 @@ describe('getters that read each other in a cycle', () => {
     expect([store.x, store.y]).toEqual([1, 2]);
   });
 
-  // FINDING: on a snapshot the same cycle is not detected: it overflows the stack with a RangeError.
-  it('overflow the stack on a snapshot instead of reporting the cycle', () => {
+  // Decision 10 (finding 38): on a snapshot the cycle is reported as on the store.
+  it('throw the same error on a snapshot, which stays usable', () => {
     const snap = snapshot(createCycle());
 
-    expect(() => snap.a).toThrow(RangeError);
-    expect(() => snap.self).toThrow(RangeError);
+    expect((thrownBy(() => snap.a) as Error).message).toBe(
+      '@codebelt/classy-store [getter-cycle]: a → b → a',
+    );
+    expect((thrownBy(() => snap.self) as Error).message).toBe(
+      '@codebelt/classy-store [getter-cycle]: self → self',
+    );
 
     // The snapshot is still usable afterwards.
     expect(snap.fine).toBe('fine');

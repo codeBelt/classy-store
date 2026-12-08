@@ -244,12 +244,11 @@ function evaluateComputed(
   // evaluated higher in the stack, the getter chain is recursive.
   for (const existing of trackerStack) {
     if (existing.internal === internal && existing.prop === prop) {
-      const cycle = trackerStack
-        .slice(trackerStack.indexOf(existing))
-        .map((f) => String(f.prop))
-        .concat(String(prop))
-        .join(' → ');
-      throw new Error(codedMessage('getter-cycle', cycle));
+      throw getterCycleError(
+        trackerStack.indexOf(existing),
+        trackerStack,
+        prop,
+      );
     }
   }
 
@@ -283,6 +282,20 @@ function evaluateComputed(
  */
 export function codedMessage(code: string, facts?: string): string {
   return `@codebelt/classy-store [${code}]${facts === undefined ? '' : `: ${facts}`}`;
+}
+
+/**
+ * The error for a getter asked for again while it runs, on the store and on a
+ * snapshot: the path from the frame at `from` of `frames` back to `prop`.
+ */
+export function getterCycleError(
+  from: number,
+  frames: readonly {prop: string | symbol}[],
+  prop: string | symbol,
+): Error {
+  const path = frames.slice(from).map((frame) => String(frame.prop));
+  path.push(String(prop));
+  return new Error(codedMessage('getter-cycle', path.join(' → ')));
 }
 
 /**

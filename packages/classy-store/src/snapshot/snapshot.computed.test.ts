@@ -176,3 +176,154 @@ describe('computed getters — a getter that returns a node, on snapshots', () =
     expect(snapshot(store).firstP).toBe(2);
   });
 });
+
+describe('computed getters — nested getters and cycles, on snapshots', () => {
+  it('runs each nested getter once, and none again on the next snapshot after an unrelated write', () => {
+    const runs = {a: 0, b: 0, c: 0};
+    class Chain {
+      n = 1;
+      unrelated = 0;
+
+      get a(): number {
+        runs.a++;
+        return this.n + 1;
+      }
+
+      get b(): number {
+        runs.b++;
+        return this.a + 1;
+      }
+
+      get c(): number {
+        runs.c++;
+        return this.b + 1;
+      }
+    }
+    const store = createClassyStore(new Chain());
+    expect(snapshot(store).c).toBe(4);
+    expect(runs).toEqual({a: 1, b: 1, c: 1});
+
+    store.unrelated = 1;
+    const next = snapshot(store);
+
+    expect([next.c, next.b, next.a]).toEqual([4, 3, 2]);
+    expect(runs).toEqual({a: 1, b: 1, c: 1});
+
+    store.n = 2;
+
+    expect(snapshot(store).c).toBe(5);
+    expect(runs).toEqual({a: 2, b: 2, c: 2});
+  });
+
+  it('reports a cycle of getters with the code and the path, and leaves the other getters working', () => {
+    class Model {
+      looped = true;
+
+      get a(): number {
+        return this.looped ? this.b : 0;
+      }
+
+      get b(): number {
+        return this.a + 1;
+      }
+
+      get fine(): string {
+        return 'fine';
+      }
+    }
+    const store = createClassyStore(new Model());
+    const snap = snapshot(store);
+
+    expect(() => snap.b).toThrow(
+      new Error('@codebelt/classy-store [getter-cycle]: b → a → b'),
+    );
+    expect(() => snap.a).toThrow(
+      new Error('@codebelt/classy-store [getter-cycle]: a → b → a'),
+    );
+    expect(snap.fine).toBe('fine');
+
+    store.looped = false;
+    const open = snapshot(store);
+    expect([open.b, open.a]).toEqual([1, 0]);
+
+    store.looped = true;
+    expect(() => snapshot(store).b).toThrow(
+      new Error('@codebelt/classy-store [getter-cycle]: b → a → b'),
+    );
+  });
+
+  it('gives a getter that catches a cycle error its fallback, also after an unrelated write, and the right result once the cycle opens', () => {
+    class Model {
+      looped = true;
+      other = 0;
+
+      get a(): number {
+        try {
+          return this.looped ? this.b : 0;
+        } catch {
+          return -1;
+        }
+      }
+
+      get b(): number {
+        return this.a + 1;
+      }
+    }
+    const store = createClassyStore(new Model());
+    expect(snapshot(store).b).toBe(0);
+
+    store.other = 1;
+    expect(snapshot(store).b).toBe(0);
+
+    store.looped = false;
+    expect(snapshot(store).b).toBe(1);
+    expect(snapshot(store).a).toBe(0);
+  });
+});
+
+describe('computed getters — snapshots of nested objects and older snapshots', () => {
+  it('does not take a getter that reads a getter of the same name on a nested object for a cycle', () => {
+    const store = createClassyStore({
+      lines: {
+        prices: [2, 3],
+        get total(): number {
+          return this.prices.reduce((sum, price) => sum + price, 0);
+        },
+      },
+      shipping: 4,
+      get total(): number {
+        return this.lines.total + this.shipping;
+      },
+    });
+
+    expect(snapshot(store).total).toBe(9);
+  });
+
+  it('keeps every getter result of an older snapshot after a newer snapshot recomputed them', () => {
+    class Model {
+      values = [1, 2, 3];
+
+      get large(): number[] {
+        return this.values.filter((value) => value > 1);
+      }
+
+      get small(): number[] {
+        return this.values.filter((value) => value <= 1);
+      }
+    }
+    const store = createClassyStore(new Model());
+    const older = snapshot(store);
+    const large = older.large;
+    const small = older.small;
+
+    store.values.push(0);
+    const newer = snapshot(store);
+    expect([newer.large, newer.small]).toEqual([
+      [2, 3],
+      [1, 0],
+    ]);
+
+    expect(older.large).toBe(large);
+    expect(older.small).toBe(small);
+  });
+});

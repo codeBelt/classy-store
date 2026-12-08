@@ -1,5 +1,5 @@
 import {markToTrack} from 'proxy-compare';
-import {getInternal, registerSnapshot} from '../core/core';
+import {getInternal, getterCycleError, registerSnapshot} from '../core/core';
 import type {StoreInternal} from '../core/ownership';
 import type {Snapshot} from '../types';
 import {mapOwnArrayElements} from '../utils/internal/internal';
@@ -60,6 +60,9 @@ const crossSnapshotMemo = new WeakMap<
   object,
   Map<string | symbol, GetterMemoEntry>
 >();
+
+/** The snapshot getters being evaluated, innermost last, to report a cycle. */
+const runningGetters: {snap: object; prop: string | symbol}[] = [];
 
 /**
  * Run a getter against the snapshot with dependency tracking.
@@ -128,26 +131,40 @@ function evaluateSnapshotGetter(
   const perSnapCache = snapshotGetterCache.get(currentSnap);
   if (perSnapCache?.has(key)) return perSnapCache.get(key);
 
+  // ── Cycle check ──
+  // The frame covers the check of the previous dependencies as well as the
+  // run, since either can read this getter again.
+  for (let index = 0; index < runningGetters.length; index++) {
+    const frame = runningGetters[index];
+    if (frame.snap === currentSnap && frame.prop === key) {
+      throw getterCycleError(index, runningGetters, key);
+    }
+  }
+
   // ── Cross-snapshot memo ──
+  // Made before any getter runs, so that the getters this one reads fill the
+  // same map instead of one this getter would then replace.
   let memoMap = crossSnapshotMemo.get(target);
-  const prev = memoMap?.get(key);
+  if (!memoMap) {
+    memoMap = new Map();
+    crossSnapshotMemo.set(target, memoMap);
+  }
+  const prev = memoMap.get(key);
 
   let result: unknown;
-
-  if (prev && areMemoizedDepsValid(currentSnap, prev.deps)) {
-    // Dependencies unchanged → reuse previous result.
-    result = prev.result;
-  } else {
-    // Compute fresh with dep tracking.
-    const computation = computeWithTracking(currentSnap, getterFn);
-    result = computation.result;
-
-    // Save cross-snapshot memo.
-    if (!memoMap) {
-      memoMap = new Map();
-      crossSnapshotMemo.set(target, memoMap);
+  runningGetters.push({snap: currentSnap, prop: key});
+  try {
+    if (prev && areMemoizedDepsValid(currentSnap, prev.deps)) {
+      // Dependencies unchanged → reuse previous result.
+      result = prev.result;
+    } else {
+      // Compute fresh with dep tracking.
+      const computation = computeWithTracking(currentSnap, getterFn);
+      result = computation.result;
+      memoMap.set(key, {deps: computation.deps, result});
     }
-    memoMap.set(key, {deps: computation.deps, result});
+  } finally {
+    runningGetters.pop();
   }
 
   // Save per-snapshot cache.
