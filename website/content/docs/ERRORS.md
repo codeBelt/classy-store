@@ -132,6 +132,23 @@ writes and schedules nothing.
 
 Call `persist()` again for a new handle.
 
+## `persist-option`
+
+`persist()` was called with an option it cannot honour, and threw a
+`TypeError` before reading or writing anything. The text names the option or
+the key:
+
+- a key in `properties` that is `__proto__`, `constructor` or `prototype`,
+  a getter or setter, or a method; or an entry that is not a string key;
+- a transform in `properties` without both `serialize` and `deserialize`
+  functions (the text is `properties`);
+- a `version` that is not a finite number of 0 or more;
+- a `migrate` that is a native `async` function.
+
+List data fields only; for a getter and setter pair, list the field the
+setter writes. Give `version` a number such as `0`, `1` or `1.1`. Make
+`migrate` synchronous and return a plain object.
+
 ## `persist-failed`
 
 Logged with `console.error`, in every build, for each report of a `persist()`

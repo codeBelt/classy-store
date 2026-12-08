@@ -95,7 +95,7 @@ describe('persist restoring stored fields', () => {
     }
   });
 
-  test('a field written by the setter of an earlier restored field still receives its own stored value', async () => {
+  test('a setter pair is refused in properties, and its backing field is listed instead (decision 22)', async () => {
     class Profile {
       name = 'anonymous';
       get displayName() {
@@ -105,15 +105,24 @@ describe('persist restoring stored fields', () => {
         this.name = value;
       }
     }
+    const storage = {
+      getItem: () => stored({displayName: 'From the setter', name: 'Stored'}),
+      setItem: () => {},
+      removeItem: () => {},
+    };
+    expect(() =>
+      persist(createClassyStore(new Profile()), {
+        name: 'profile',
+        properties: ['displayName', 'name'],
+        storage,
+      }),
+    ).toThrow('[persist-option]: displayName');
+
     const store = createClassyStore(new Profile());
     const handle = persist(store, {
       name: 'profile',
-      properties: ['displayName', 'name'],
-      storage: {
-        getItem: () => stored({displayName: 'From the setter', name: 'Stored'}),
-        setItem: () => {},
-        removeItem: () => {},
-      },
+      properties: ['name'],
+      storage,
     });
     handles.push(handle);
 

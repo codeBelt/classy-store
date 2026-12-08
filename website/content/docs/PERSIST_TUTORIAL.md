@@ -88,7 +88,15 @@ persist(todoStore, {
 
 Now `filter` resets to its class default (`'all'`) on every page load, while `todos` are restored from storage.
 
-Use writable, string-keyed data fields in an explicit list. JSON omits symbol keys.
+Use writable, string-keyed data fields in an explicit list. `persist()` checks
+the list when it is called, before it reads or writes anything, and throws a
+`TypeError` with the code `persist-option` for an entry that is not a string
+key, that names `__proto__`, `constructor` or `prototype`, a getter or setter,
+or a method, and for a transform without both `serialize` and `deserialize`.
+A getter and setter pair that writes a field is not listed: list the field it
+writes, its backing field, instead. `version` must be a finite number of 0 or
+more, and `migrate` must not be an `async` function; both are checked there
+too. JSON omits symbol keys.
 For numeric property names, declare and select the key as a string so its transform
 can be found again during hydration. Ordinary JSON omits object fields containing
 `undefined` or functions and rejects `BigInt` and cyclic structures.

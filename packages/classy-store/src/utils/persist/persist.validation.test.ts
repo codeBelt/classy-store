@@ -159,8 +159,8 @@ describe('persist default properties', () => {
 });
 
 describe('persist explicit properties', () => {
-  // FINDING: a getter named in `properties` is saved, although getters are documented as always excluded, and restoring it fails part-way: the fields after it keep their defaults.
-  test('a getter named in properties is saved and stops the restore at that field with a parse error', async () => {
+  // Stage 1 finding 52: a getter named in `properties` was saved, and restoring it failed part-way.
+  test('a getter named in properties throws at persist(), before anything is read or written', () => {
     class Counter {
       count = 1;
       get doubled() {
@@ -168,33 +168,20 @@ describe('persist explicit properties', () => {
       }
       tail = 0;
     }
-    const backing = recordStorage();
-    const writer = persist(createClassyStore(new Counter()), {
-      name: 'draft',
-      storage: backing.storage,
-      skipHydration: true,
-      properties: ['count', 'doubled', 'tail'],
-    });
-    handles.push(writer);
-    // A handle writes only after it has read (decision 21).
-    await writer.rehydrate();
-    await writer.save();
-    expect(backing.saved).toBe(
-      '{"version":0,"state":{"count":1,"doubled":2,"tail":0}}',
+    const backing = recordStorage(stored({count: 5, doubled: 10, tail: 9}));
+    const getItem = spyOn(backing.storage, 'getItem');
+
+    expect(() =>
+      persist(createClassyStore(new Counter()), {
+        name: 'draft',
+        storage: backing.storage,
+        properties: ['count', 'doubled', 'tail'],
+      }),
+    ).toThrow(
+      new TypeError('@codebelt/classy-store [persist-option]: doubled'),
     );
-
-    const store = createClassyStore(new Counter());
-    const reader = persist(store, {
-      name: 'draft',
-      storage: recordStorage(stored({count: 5, doubled: 10, tail: 9})).storage,
-      properties: ['count', 'doubled', 'tail'],
-    });
-    handles.push(reader);
-    await reader.hydrated;
-
-    expect(store.count).toBe(5);
-    expect(store.tail).toBe(0);
-    expect(reader.getSnapshot().lastError?.operation).toBe('parse');
+    expect(getItem).not.toHaveBeenCalled();
+    expect(backing.saved).toBe(stored({count: 5, doubled: 10, tail: 9}));
   });
 });
 
@@ -204,30 +191,174 @@ describe('persist properties entries that are neither a key nor a full transform
     serialize.mockClear();
   });
 
+  // Stage 1 finding 55: such an entry was ignored in silence.
   test.each<[string, unknown]>([
     ['null', null],
     ['a transform without a key', {serialize, deserialize: Number}],
     ['a transform without serialize', {key: 'other', deserialize: Number}],
-  ])(
-    '%s is ignored and the valid keys are still saved',
-    async (_name, entry) => {
-      const backing = recordStorage();
-      const store = createClassyStore({count: 1, other: 2});
-      const handle = persist(store, {
+    ['a transform without deserialize', {key: 'other', serialize}],
+  ])('%s throws at persist(), before anything is read', (_name, entry) => {
+    const backing = recordStorage(stored({count: 5}));
+    const getItem = spyOn(backing.storage, 'getItem');
+    const store = createClassyStore({count: 1, other: 2});
+
+    expect(() =>
+      persist(store, {
         name: 'draft',
         storage: backing.storage,
-        skipHydration: true,
         // An untyped caller can pass anything here.
         properties: ['count', entry as 'count'],
-      });
-      handles.push(handle);
-      // A handle writes only after it has read (decision 21).
-      await handle.rehydrate();
+      }),
+    ).toThrow('@codebelt/classy-store [persist-option]');
 
-      await handle.save();
+    expect(getItem).not.toHaveBeenCalled();
+    expect(store.count).toBe(1);
+    expect(serialize).not.toHaveBeenCalled();
+  });
+});
 
-      expect(backing.saved).toBe('{"version":0,"state":{"count":1}}');
-      expect(serialize).not.toHaveBeenCalled();
+describe('persist() checks its options when it is called (decision 22)', () => {
+  class Profile {
+    name = 'anonymous';
+    get displayName() {
+      return this.name;
+    }
+    set displayName(value: string) {
+      this.name = value;
+    }
+    rename(value: string) {
+      this.name = value;
+    }
+  }
+
+  test.each([
+    ['__proto__', '__proto__'],
+    ['constructor', 'constructor'],
+    ['prototype', 'prototype'],
+    ['an accessor pair', 'displayName'],
+    ['a method', 'rename'],
+  ])('%s named in properties throws a TypeError with the key', (_name, key) => {
+    const backing = recordStorage(stored({name: 'Stored'}));
+    const getItem = spyOn(backing.storage, 'getItem');
+
+    expect(() =>
+      persist(createClassyStore(new Profile()), {
+        name: 'profile',
+        storage: backing.storage,
+        properties: [key as 'name'],
+      }),
+    ).toThrow(new TypeError(`@codebelt/classy-store [persist-option]: ${key}`));
+    expect(getItem).not.toHaveBeenCalled();
+  });
+
+  test.each(['__proto__', 'constructor', 'prototype'])(
+    '%s throws also on a store whose object has no prototype',
+    (key) => {
+      const data = Object.assign(Object.create(null), {name: 'anonymous'});
+      expect(() =>
+        persist(createClassyStore(data as {name: string}), {
+          name: 'profile',
+          storage: recordStorage().storage,
+          properties: [key as 'name'],
+        }),
+      ).toThrow(`@codebelt/classy-store [persist-option]: ${key}`);
     },
   );
+
+  test('a setter without a getter named in properties throws', () => {
+    class Secret {
+      stored = '';
+      set value(next: string) {
+        this.stored = next;
+      }
+    }
+    expect(() =>
+      persist(createClassyStore(new Secret()), {
+        name: 'secret',
+        storage: recordStorage().storage,
+        properties: ['value' as 'stored'],
+      }),
+    ).toThrow('@codebelt/classy-store [persist-option]: value');
+  });
+
+  test('a transform that names a method throws as the key does', () => {
+    expect(() =>
+      persist(createClassyStore(new Profile()), {
+        name: 'profile',
+        storage: recordStorage().storage,
+        properties: [
+          {key: 'rename', serialize: String, deserialize: () => () => {}},
+        ],
+      }),
+    ).toThrow('@codebelt/classy-store [persist-option]: rename');
+  });
+
+  test.each([
+    ['-1', -1],
+    ['NaN', Number.NaN],
+    ['Infinity', Number.POSITIVE_INFINITY],
+    ["'1'", '1'],
+    ['null', null],
+  ])('a version of %s throws a TypeError', (_name, version) => {
+    const backing = recordStorage(stored({count: 5}));
+    const getItem = spyOn(backing.storage, 'getItem');
+
+    expect(() =>
+      persist(createClassyStore({count: 0}), {
+        name: 'draft',
+        storage: backing.storage,
+        version: version as number,
+      }),
+    ).toThrow(
+      new TypeError('@codebelt/classy-store [persist-option]: version'),
+    );
+    expect(getItem).not.toHaveBeenCalled();
+  });
+
+  test('path 4d: a native async migrate throws a TypeError, and nothing is read', () => {
+    const backing = recordStorage(stored({count: 5}));
+    const getItem = spyOn(backing.storage, 'getItem');
+
+    expect(() =>
+      persist(createClassyStore({count: 0}), {
+        name: 'draft',
+        storage: backing.storage,
+        version: 1,
+        migrate: (async (state: Record<string, unknown>) => state) as never,
+      }),
+    ).toThrow(
+      new TypeError('@codebelt/classy-store [persist-option]: migrate'),
+    );
+    expect(getItem).not.toHaveBeenCalled();
+  });
+
+  test('a mock function of the test runner is accepted as migrate', () => {
+    const migrate = mock((state: Record<string, unknown>) => state);
+    const store = createClassyStore({count: 0});
+    handles.push(
+      persist(store, {
+        name: 'draft',
+        storage: recordStorage(JSON.stringify({version: 0, state: {count: 5}}))
+          .storage,
+        version: 1,
+        migrate,
+      }),
+    );
+
+    expect(migrate).toHaveBeenCalledTimes(1);
+    expect(store.count).toBe(5);
+  });
+
+  test('a version of 0, 1.5 or a default is accepted', () => {
+    for (const version of [0, 1.5, undefined]) {
+      expect(() =>
+        persist(createClassyStore({count: 0}), {
+          name: 'draft',
+          storage: recordStorage().storage,
+          version,
+          skipHydration: true,
+        }).dispose(),
+      ).not.toThrow();
+    }
+  });
 });

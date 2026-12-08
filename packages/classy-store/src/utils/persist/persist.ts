@@ -5,7 +5,11 @@ import {
   subscribe,
 } from '../../storeRuntime';
 import {cloneSnapshotValue} from '../cloneSnapshot/cloneSnapshot';
-import {findGetterDescriptor, isPlainObject} from '../internal/internal';
+import {
+  findGetterDescriptor,
+  findPropertyDescriptor,
+  isPlainObject,
+} from '../internal/internal';
 import {createUtilityStatus} from '../utilityStatus/utilityStatus';
 
 import type {
@@ -27,17 +31,9 @@ type PersistEnvelope = {
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-/** Check if a value is a PropertyTransform descriptor (has `key` + `serialize`). */
-function isTransform<T extends object>(
-  entry: keyof T | PropertyTransform<T>,
-): entry is PropertyTransform<T> {
-  return (
-    typeof entry === 'object' &&
-    entry !== null &&
-    'key' in entry &&
-    'serialize' in entry
-  );
-}
+/** The error for an option `persist()` refuses: `facts` names it. */
+const optionError = (facts: string) =>
+  new TypeError(codedMessage('persist-option', facts));
 
 /**
  * Build the normalized list of property keys and their optional transforms.
@@ -50,10 +46,28 @@ function resolveProperties<T extends object>(
 ): Array<{key: string; transform?: PropertyTransform<T>}> {
   if (properties) {
     return properties.map((entry) => {
-      if (isTransform(entry)) {
-        return {key: entry.key as string, transform: entry};
-      }
-      return {key: entry as string};
+      const transform =
+        typeof entry === 'object' && entry !== null ? entry : undefined;
+      const key = transform ? transform.key : entry;
+      // A transform needs both functions, and a key must name a data field.
+      if (
+        transform &&
+        (typeof transform.serialize !== 'function' ||
+          typeof transform.deserialize !== 'function')
+      )
+        throw optionError('properties');
+      if (typeof key !== 'string') throw optionError('properties');
+      const descriptor = findPropertyDescriptor(proxyStore, key);
+      if (
+        key === '__proto__' ||
+        key === 'constructor' ||
+        key === 'prototype' ||
+        descriptor?.get ||
+        descriptor?.set ||
+        typeof (proxyStore as Record<string, unknown>)[key] === 'function'
+      )
+        throw optionError(key);
+      return {key, transform};
     });
   }
 
@@ -108,6 +122,16 @@ export function persist<T extends object>(
     clearOnExpire = false,
     onError,
   } = options;
+
+  // Checked once, before anything is read or written. A native async migrate
+  // is told by its tag, so a test runner's mock function is accepted.
+  if (!isVersion(version)) throw optionError('version');
+  if (
+    (migrate as {[Symbol.toStringTag]?: unknown} | undefined)?.[
+      Symbol.toStringTag
+    ] === 'AsyncFunction'
+  )
+    throw optionError('migrate');
 
   /** Route a failure through `onError`, or to the console without one. */
   function reportError(error: unknown, operation: PersistOperation): void {
