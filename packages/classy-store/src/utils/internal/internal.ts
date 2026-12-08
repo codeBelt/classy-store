@@ -46,8 +46,11 @@ export function mapOwnArrayElements<T, U>(
  */
 export const PROXYABLE = Symbol.for('@codebelt/classy-store.proxyable');
 
+const objectSource = Function.prototype.toString.call(Object);
+
 /**
- * Returns `true` if `value` is a plain object (created via `{}` or `new Object()`).
+ * Returns `true` if `value` is a plain object (created via `{}` or `new Object()`),
+ * in this realm or another one: an iframe, or a Node `vm` context (decision 9).
  * Needed by `canProxy()` to distinguish plain objects (which should be deep-proxied)
  * from class instances, Date, Map, etc. (which should not).
  */
@@ -56,7 +59,15 @@ export function isPlainObject(
 ): value is Record<string | symbol, unknown> {
   if (typeof value !== 'object' || value === null) return false;
   const proto = Object.getPrototypeOf(value);
-  return proto === objectProto || proto === null;
+  if (proto === objectProto || proto === null) return true;
+  // Another realm's `Object.prototype` ends its chain, and its own
+  // `constructor` prints as this realm's `Object` does.
+  if (Object.getPrototypeOf(proto) !== null) return false;
+  const ctor = Object.getOwnPropertyDescriptor(proto, 'constructor')?.value;
+  return (
+    typeof ctor === 'function' &&
+    Function.prototype.toString.call(ctor) === objectSource
+  );
 }
 
 /**
