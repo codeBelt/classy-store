@@ -119,7 +119,7 @@ A `DevtoolsHandle`, the same shape of handle that `persist()` and `withHistory()
 1. **Connect:** calls `window.__REDUX_DEVTOOLS_EXTENSION__.connect({name, ...})` with the options of the extension to create a DevTools connection.
 2. **Init:** sends the initial snapshot via `connection.init(snapshot(store))`.
 3. **Subscribe:** subscribes on the synchronous channel, `subscribe(store, ..., {sync: true})`. While at least one connection is open, the core hands each store method call to `devtools`, which runs it as one transaction and notes the key the method was read under. When the outermost method returns, the entry is sent with that name and one snapshot. Direct writes outside a method send one `STORE_UPDATE` entry per task, from a microtask.
-4. **Time-travel:** listens for `DISPATCH` messages from DevTools and restores the state they name through the same restore that `withHistory` uses for undo and redo: one transaction, no setter called, no method touched. The jump itself is not sent back as an entry. `JUMP_TO_STATE`, `JUMP_TO_ACTION`, `RESET`, `COMMIT`, `ROLLBACK` and `IMPORT_STATE` are handled.
+4. **Time-travel:** listens for `DISPATCH` messages from DevTools and restores the state they name through the same restore that `withHistory` uses for undo and redo: one transaction, no setter called, no method of the prototype touched, and no function field touched by a jump sent as JSON. The jump itself is not sent back as an entry. `JUMP_TO_STATE`, `JUMP_TO_ACTION`, `RESET`, `COMMIT`, `ROLLBACK` and `IMPORT_STATE` are handled.
 5. **Dispose:** unsubscribes from the store and removes the DevTools message listener.
 
 ## Use Cases
@@ -214,7 +214,7 @@ The restore makes the store's data fields match the state:
 2. A field that still holds the same snapshot is left alone, so its subscribers and selectors stay quiet.
 3. In a snapshot this session sent, an object that is still live is put back and restored in place, writing only what differs, so a nested store and every untouched row stay the objects they were. A jump sent as JSON restores data, not class instances: it writes a plain copy.
 4. Every other data field is written with a mutable copy of the state's value.
-5. Getters, setters and methods are skipped: a getter recomputes from the restored data, and no setter is called.
+5. Getters, setters and methods of the prototype are skipped: a getter recomputes from the restored data, and no setter is called. A snapshot this session sent puts back a function held in a field by reference; a jump sent as JSON carries no functions, so it neither writes nor deletes a function field, and the arrow methods and callbacks of a store stay.
 6. JSON from the extension adds no field that the store does not have, and a `__proto__` key is dropped at every depth.
 
 The whole restore is one transaction. It is not sent back as an entry, but an edit made right after it, in the same tick, is. A restore that the store refuses, because the store itself was frozen or would refuse one of the writes, writes nothing and is logged with `console.error` as a `TypeError` with the code [`restore-locked`](./ERRORS.md#restore-locked); the panel then shows the entry it jumped to until the next entry arrives. A state that is not a JSON object changes nothing.

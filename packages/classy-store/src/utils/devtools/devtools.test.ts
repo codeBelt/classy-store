@@ -1427,6 +1427,35 @@ describe('devtools: a jump restores a nested object in place', () => {
     expect({...store}).toEqual({count: 3});
   });
 
+  it('a jump by JSON neither writes nor deletes a function field, and a jump by id puts one back by reference', () => {
+    const sent = fakeExtension();
+    const first = () => 'first';
+    const store = createClassyStore({
+      count: 0,
+      describe: first,
+      bump() {
+        this.count++;
+      },
+    });
+    connect(store);
+    const bump = store.bump;
+    store.describe = () => 'second';
+
+    dispatch(
+      sent[0],
+      {type: 'JUMP_TO_STATE', actionId: 40},
+      {count: 3, describe: 5},
+    );
+    expect(store.count).toBe(3);
+    expect(store.describe()).toBe('second');
+    expect(store.bump).toBe(bump);
+
+    dispatch(sent[0], {type: 'JUMP_TO_STATE', actionId: 0}, {});
+    expect(store.count).toBe(0);
+    expect(snapshot(store).describe).toBe(first);
+    expect(store.bump).toBe(bump);
+  });
+
   it('a jump by id puts back each row as the store that was made', () => {
     const sent = fakeExtension();
     const made = ['a', 'b', 'c'].map((id) => createClassyStore(new Task(id)));

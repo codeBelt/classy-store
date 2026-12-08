@@ -59,14 +59,19 @@ export function cloneSnapshotValue(
 
 /**
  * Whether `key` of the store is state the restore writes: a data property, or
- * one the store does not have. An accessor and a function are behaviour, not
- * state, so a restore never calls a setter and never touches a method.
+ * one the store does not have. An accessor is behaviour, so a restore never
+ * calls a setter. A function is state only in a state the library recorded,
+ * which holds each function as it was written (decision 29): a state from
+ * outside carries none, so it never writes or deletes a function field. A
+ * method of the prototype is never an own key of a snapshot, so it is not
+ * touched either.
  */
-function isDataKey(store: object, key: string): boolean {
+function isDataKey(store: object, key: string, fromOutside: boolean): boolean {
   const descriptor = findPropertyDescriptor(store, key);
   return (
     !descriptor ||
-    ('value' in descriptor && typeof descriptor.value !== 'function')
+    ('value' in descriptor &&
+      !(fromOutside && typeof descriptor.value === 'function'))
   );
 }
 
@@ -104,14 +109,14 @@ function canRestoreInPlace(
   for (const key of Object.keys(current)) {
     if (
       !Object.hasOwn(recorded, key) &&
-      isDataKey(live, key) &&
+      isDataKey(live, key, fromOutside) &&
       refuses(key, false)
     )
       return false;
   }
   for (const key of Object.keys(recorded)) {
     const has = Object.hasOwn(current, key);
-    if ((fromOutside && !has) || !isDataKey(live, key)) continue;
+    if ((fromOutside && !has) || !isDataKey(live, key, fromOutside)) continue;
     if (!(has && Object.is(current[key], recorded[key])) && refuses(key, true))
       return false;
   }
@@ -165,12 +170,12 @@ function restoreInto(
   const current = snapshot(live) as Record<string, unknown>;
   // A field added after this state was taken did not exist in it.
   for (const key of Object.keys(current)) {
-    if (!Object.hasOwn(recorded, key) && isDataKey(live, key))
+    if (!Object.hasOwn(recorded, key) && isDataKey(live, key, fromOutside))
       delete target[key];
   }
   for (const key of Object.keys(recorded)) {
     const has = Object.hasOwn(current, key);
-    if ((fromOutside && !has) || !isDataKey(live, key)) continue;
+    if ((fromOutside && !has) || !isDataKey(live, key, fromOutside)) continue;
     // An untouched branch still has this exact snapshot. Leaving it alone
     // keeps its identity, so selectors reading it stay quiet.
     if (has && Object.is(current[key], recorded[key])) continue;
@@ -181,7 +186,7 @@ function restoreInto(
 
 /**
  * Make the data fields of `store` match `state`, in one transaction, without
- * calling an accessor or touching a method. Undo, redo and a DevTools jump
+ * calling an accessor or touching a method of the prototype. Undo, redo and a DevTools jump
  * share it (decisions 27 and 30). It goes down while both sides are
  * containers and writes only what differs: a data field missing from `state`
  * is deleted, a branch that still holds the same snapshot is left alone, and
