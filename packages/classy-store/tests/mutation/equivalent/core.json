@@ -223,5 +223,32 @@
     "replacement": "found >= at",
     "occurrence": 1,
     "reason": "Same behaviour: the two differ only when found equals at, and then the search either keeps at or sets it to the value it already holds."
+  },
+  {
+    "file": "src/core/core.ts",
+    "scope": "createNode > proxy > set",
+    "mutator": "ConditionalExpression",
+    "original": "trackerStack.length",
+    "replacement": "true",
+    "occurrence": 1,
+    "reason": "Performance only: the length check is a fast path that spares a call on every write made while no getter runs. With the stack empty, `refuseGetterWrite` loops over no frame and returns."
+  },
+  {
+    "file": "src/core/core.ts",
+    "scope": "createNode > proxy > defineProperty",
+    "mutator": "ConditionalExpression",
+    "original": "trackerStack.length",
+    "replacement": "true",
+    "occurrence": 1,
+    "reason": "Performance only: the length check is a fast path that spares a call on every write made while no getter runs. With the stack empty, `refuseGetterWrite` loops over no frame and returns."
+  },
+  {
+    "file": "src/core/core.ts",
+    "scope": "createNode > proxy > deleteProperty",
+    "mutator": "ConditionalExpression",
+    "original": "trackerStack.length",
+    "replacement": "true",
+    "occurrence": 1,
+    "reason": "Performance only: the length check is a fast path that spares a call on every write made while no getter runs. With the stack empty, `refuseGetterWrite` loops over no frame and returns."
   }
 ]

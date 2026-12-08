@@ -241,19 +241,20 @@ snapshot (270, record 0046); an index beside live collections (339, record
 One line per commit that grows an entry. A commit cannot name its own hash,
 so the first column of both tables holds the commit's subject.
 
-| Commit                                                                                   | Entry | Measured bytes | New budget |
-| ---------------------------------------------------------------------------------------- | ----- | -------------: | ---------: |
-| perf: decide getters from a table per prototype, not a descriptor walk                   | `.`   |          3,768 |      3,844 |
-| fix: make a delete that removes nothing no change                                        | `.`   |          3,776 |      3,852 |
-| fix: make a definition through the store a write                                         | `.`   |          3,847 |      3,924 |
-| fix: store raw values on write, and keep a child through a freeze                        | `.`   |          3,972 |      4,052 |
-| feat(core): make a function in a field a method when it is read through the store        | `.`   |          4,161 |      4,245 |
-| fix: make the searches of a list find the object the caller holds                        | `.`   |          4,354 |      4,442 |
-| fix: treat a plain object from another realm as state                                    | `.`   |          4,419 |      4,508 |
-| perf(internal): keep isPlainObject small enough to inline                                | `.`   |          4,421 |      4,510 |
-| fix(snapshot): keep the memo map nested getters fill, and report a snapshot getter cycle | `.`   |          4,491 |      4,581 |
-| fix(core): use one kind of getter dependency, stamped with its node's version            | `.`   |          4,541 |      4,632 |
-| fix(getters): record a dependency on a getter that threw, on both layers                 | `.`   |          4,573 |      4,665 |
+| Commit                                                                                    | Entry | Measured bytes | New budget |
+| ----------------------------------------------------------------------------------------- | ----- | -------------: | ---------: |
+| perf: decide getters from a table per prototype, not a descriptor walk                    | `.`   |          3,768 |      3,844 |
+| fix: make a delete that removes nothing no change                                         | `.`   |          3,776 |      3,852 |
+| fix: make a definition through the store a write                                          | `.`   |          3,847 |      3,924 |
+| fix: store raw values on write, and keep a child through a freeze                         | `.`   |          3,972 |      4,052 |
+| feat(core): make a function in a field a method when it is read through the store         | `.`   |          4,161 |      4,245 |
+| fix: make the searches of a list find the object the caller holds                         | `.`   |          4,354 |      4,442 |
+| fix: treat a plain object from another realm as state                                     | `.`   |          4,419 |      4,508 |
+| perf(internal): keep isPlainObject small enough to inline                                 | `.`   |          4,421 |      4,510 |
+| fix(snapshot): keep the memo map nested getters fill, and report a snapshot getter cycle  | `.`   |          4,491 |      4,581 |
+| fix(core): use one kind of getter dependency, stamped with its node's version             | `.`   |          4,541 |      4,632 |
+| fix(getters): record a dependency on a getter that threw, on both layers                  | `.`   |          4,573 |      4,665 |
+| feat(getters): throw when a getter writes the object it is computed on, on the live store | `.`   |          4,615 |      4,708 |
 
 ## Changes to the tooling
 

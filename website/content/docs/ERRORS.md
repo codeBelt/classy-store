@@ -24,6 +24,19 @@ getters in the cycle throw; every other getter keeps working.
 Break the cycle: compute one of the values from fields, not from the other
 getter.
 
+## `getter-write`
+
+A getter wrote to the object it is computed on while it ran: an assignment,
+a `delete` or a definition through `this`, or a method the getter called that
+writes that object. It is a `TypeError`, and the text is the field. Nothing
+is written and no subscriber is told.
+
+A getter computes a value; it must not change the store it reads. Move the
+write into a method, and call that method before you read the getter. To
+cache work across reads, rely on the getter's own memoization instead of a
+cache field. A write to another store, and building a store inside a getter,
+are allowed.
+
 ## `not-a-store`
 
 A function that needs a store was given something else: `snapshot()`,

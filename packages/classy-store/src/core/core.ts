@@ -298,6 +298,22 @@ function readGetterInGetter(
   }
 }
 
+/**
+ * A getter must not write to the object it is computed on (decision 10): a
+ * write to a node while a getter of that node is on the stack throws, before
+ * anything is written. A write to any other node is allowed.
+ */
+function refuseGetterWrite(
+  internal: StoreInternal,
+  prop: string | symbol,
+): void {
+  for (const frame of trackerStack) {
+    if (frame.internal === internal) {
+      throw new TypeError(codedMessage('getter-write', String(prop)));
+    }
+  }
+}
+
 // ── Public helpers ────────────────────────────────────────────────────────────
 
 /**
@@ -649,6 +665,7 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
   const proxy = new Proxy(target, {
     set(_target, prop, incoming, receiver) {
       internal.resumeIfDetached();
+      if (trackerStack.length) refuseGetterWrite(internal, prop);
       // Store the snapshot itself, never the render-tracking proxy around it,
       // and the raw object behind a store proxy, never the proxy.
       let value: unknown = incoming;
@@ -771,6 +788,7 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
     // here once per property and changes none of those, so it stays silent.
     defineProperty(_target, prop, descriptor) {
       internal.resumeIfDetached();
+      if (trackerStack.length) refuseGetterWrite(internal, prop);
       const before = Object.getOwnPropertyDescriptor(_target, prop);
       let definition = descriptor;
       if ('value' in descriptor) {
@@ -832,6 +850,7 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
     },
 
     deleteProperty(_target, prop) {
+      if (trackerStack.length) refuseGetterWrite(internal, prop);
       // Deleting a key that is not there removes nothing: no change.
       if (!hasOwn.call(_target, prop)) return true;
       internal.resumeIfDetached();

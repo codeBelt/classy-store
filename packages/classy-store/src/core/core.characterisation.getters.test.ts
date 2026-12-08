@@ -1325,36 +1325,44 @@ function createAudited() {
 }
 
 describe('a getter that writes to the store while it runs', () => {
-  // FINDING: a getter that writes a field it reads is never memoized and notifies on every read.
-  it('re-runs, writes and notifies on every read when it writes a field it reads', async () => {
+  // Finding 39, fixed on the live store (decision 10): the write throws, before anything is written.
+  it('throws on every read when it writes a field it reads, and writes and notifies nothing', async () => {
     const {store, runs} = createAudited();
     const sync = watch(store);
     const batched = mock(() => {});
     subscribe(store, batched);
 
-    expect([store.counted, store.counted, store.counted]).toEqual([1, 1, 1]);
+    expect(() => store.counted).toThrow(
+      new TypeError('@codebelt/classy-store [getter-write]: reads'),
+    );
+    expect(() => store.counted).toThrow(TypeError);
 
-    expect(runs.counted).toBe(3);
-    expect(store.reads).toBe(3);
-    expect(sync).toHaveBeenCalledTimes(3);
+    expect(runs.counted).toBe(2);
+    expect(store.reads).toBe(0);
+    expect(sync).not.toHaveBeenCalled();
     await flush();
-    expect(batched).toHaveBeenCalledTimes(1);
+    expect(batched).not.toHaveBeenCalled();
   });
 
-  it('writes and notifies once per recomputation when it writes a field it does not read', () => {
+  it('throws when it writes a field it does not read, before and after a write to a field it reads', () => {
     const {store, runs} = createAudited();
     const listener = watch(store);
 
-    expect([store.logged, store.logged]).toEqual([2, 2]);
-    expect(store.log).toBe('saw 1');
+    expect(() => store.logged).toThrow(
+      new TypeError('@codebelt/classy-store [getter-write]: log'),
+    );
+    expect(store.log).toBe('');
     expect(runs.logged).toBe(1);
-    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener).not.toHaveBeenCalled();
 
     store.count = 2;
-    expect(store.log).toBe('saw 1');
-    expect(store.logged).toBe(4);
-    expect(store.log).toBe('saw 2');
-    expect(listener).toHaveBeenCalledTimes(3);
+    expect(store.log).toBe('');
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(() => store.logged).toThrow(
+      new TypeError('@codebelt/classy-store [getter-write]: log'),
+    );
+    expect(store.log).toBe('');
+    expect(runs.logged).toBe(2);
   });
 
   it('never settles when it pushes to an array it reads', () => {
@@ -1374,8 +1382,9 @@ describe('a getter that writes to the store while it runs', () => {
     expect(store.items).toEqual([1, 2, 3]);
   });
 
-  // FINDING: a sync subscriber that reads the getter during that write gets a circular-dependency error.
-  it('reports a circular dependency to a sync subscriber that reads the getter during its write', () => {
+  // The getter throws before its write, so a sync subscriber is not called
+  // from inside it; a subscriber that reads it later gets the same error.
+  it('throws before its write reaches a sync subscriber that reads the getter', () => {
     const {store} = createAudited();
     const seen: number[] = [];
     const report = spyOn(console, 'error').mockImplementation(() => {});
@@ -1388,14 +1397,18 @@ describe('a getter that writes to the store while it runs', () => {
         {sync: true},
       );
 
-      expect(store.counted).toBe(1);
-
-      // The subscriber's own read threw, so it recorded nothing.
+      expect(() => store.counted).toThrow(
+        new TypeError('@codebelt/classy-store [getter-write]: reads'),
+      );
       expect(seen).toEqual([]);
+      expect(report).not.toHaveBeenCalled();
+
+      // A write made outside a getter reaches the subscriber, whose read throws.
+      store.count = 2;
       expect(report).toHaveBeenCalledTimes(1);
       const [reported] = report.mock.calls[0];
       expect((reported as Error).message).toBe(
-        '@codebelt/classy-store [getter-cycle]: counted → counted',
+        '@codebelt/classy-store [getter-write]: reads',
       );
     } finally {
       report.mockRestore();

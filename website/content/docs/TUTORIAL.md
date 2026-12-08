@@ -624,7 +624,7 @@ A class that uses an arrow-function field writes to the raw object, and no subsc
 
 ### Keep computed getters pure
 
-Compute getters from explicit store property reads. Changes to `Date.now()`, random values, or external variables do not invalidate a cached getter. In-place mutation of opaque values does not invalidate it either. If time affects a computed value, store a timestamp and update that field explicitly. In a snapshot getter, `Object.keys(this)` can return an empty array on the first read, and `key in this` can miss a field. The getter receiver tracks direct property reads. For dynamic keys, put the fields in a plain record and read that record explicitly:
+Compute getters from explicit store property reads. Changes to `Date.now()`, random values, or external variables do not invalidate a cached getter. In-place mutation of opaque values does not invalidate it either. If time affects a computed value, store a timestamp and update that field explicitly. A getter must not write to the store it reads: a write to its own object while it runs, such as `this.cache ??= …` or a call to a method that writes `this`, throws a `TypeError` with the code [`getter-write`](./ERRORS.md#getter-write). The getter's own memoization is the cache. A getter records only what it reads from its own object, so one that reads another store or a static field is not recomputed when that changes; hold the other store as a field and read it through `this`. In a snapshot getter, `Object.keys(this)` can return an empty array on the first read, and `key in this` can miss a field. The getter receiver tracks direct property reads. For dynamic keys, put the fields in a plain record and read that record explicitly:
 
 ```ts
 class FormStore {
