@@ -434,11 +434,11 @@ commit. Its working results are in `review/stage-4/`.
     same-tick undo, function fields by reference, and `subscribeKey`
     without a snapshot of the whole store. `./utils` adds 3,997 bytes,
     budget 4,077, ceiling 4,350.
-- `bun run docs:test` is not reliable on this machine: it serves the export
-  with Python's `http.server`, which drops connections under load, and the
-  failures change from run to run. Before pushing a change to a demo, run
-  `bun run docs:build` and then `docs:test`, and judge each failing test by
-  whether it passes in another run; CI is the final check.
+- `bun run docs:test` was not reliable on this machine while it served the
+  export with Python's `http.server`, which drops connections under load.
+  Since `686a571` it serves the export with a small Node server
+  (`website/tests/server/staticServer.ts`) and passes 38 of 38. Before
+  pushing a change to a demo, run `bun run docs:build` and then `docs:test`.
 - Steps 9, 10 and 12 are being built by three helpers at once from
   `33985ca`, under the briefs `step9.md`, `step10.md` and `step12.md`:
   T-49 and T-50 (the base class, `stage4/t49`), T-51 to T-54 (the
@@ -454,8 +454,34 @@ commit. Its working results are in `review/stage-4/`.
   (each checked here, and each major tag points at the same commit today),
   with a Dependabot file that keeps the pins current.
 
-**Next:** land steps 9 and 10 as their helpers report, then step 11, the
-independent review and T-59.
+- Steps 9 and 10 landed in task order, each commit with its budget line
+  and a review note:
+  - T-49 and T-50 at `5cb0f18` and `893387f`: the base class
+    `ClassyStore`, exported from the main entry, and the benchmark and
+    test rows that need it. The main entry is 5,306 bytes, budget 5,413.
+  - T-51 to T-54 at `4a29c1e` to `ad18b3f`: the Vue, Angular and Solid
+    adapters build the snapshot at the read; Vue subscribes to nothing on
+    the server and returns a read-only ref; Angular updates in
+    `untracked()`, takes an injector and checks its context itself; the
+    active flags of three adapters go. 1.0 ships the Solid adapter.
+- Step 11 at `9aabe3a` and `258e69f`: T-55 adds the row `snapshot.task`,
+  one cached snapshot per task; T-56 adds the development-only
+  `[lost-write]` report. The check met decision 36's condition on both
+  engines (`snapshot.task` 345 ns against `snapshot.afterWrite` 129,525 on
+  Bun, 661 against 54,596 on Node), so it ships; record 0036 has the
+  figures. The main entry is 5,321 bytes, budget 5,428. Measure such a
+  change by calling the runner on two saved builds: `bun run
+  benchmark:core` rebuilds from the working tree first.
+
+- Checkpoints 9 to 12 pass at `258e69f`, taken together:
+  `review/stage-4/README.md` has their figures. That is the last refactor
+  commit. The independent review and the second comparison pass started
+  from it, each a helper in its own worktree under the briefs
+  `independent-review.md` and `comparison-pass.md`.
+
+**Next:** decide the findings of the two reviews like stage 3 items and
+commit the approved fixes, then T-59, the validation matrix on the final
+commit, and the stage 4 report.
 
 The throwaway worktrees of the step 7 fixers are in the scratchpad, on the
 branches `step7/fix-spec`, `step7/fix-records` and `step7/fix-tasks`, which

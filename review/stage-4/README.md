@@ -208,3 +208,51 @@ suite, the browser suite in Chromium (57 tests, the persistence spec among
 them) and `bun run docs:build` pass at T-48. `bun run docs:test` passes
 there for every demo the utilities changed; its other failures change from
 run to run with the local server (see `REVIEW_PLAN.md`), and CI runs it.
+
+## Checkpoints 9 to 12: after the base class, the adapters, the lost-write check and the repository
+
+The four checkpoints were taken together at `258e69f`, after T-49 to T-58:
+step 12 (T-57, T-58) touched only the workflows and `CONTRIBUTING.md`, and
+every check of checkpoints 9 to 11 is also one of checkpoint 12.
+`core-bun-checkpoint-12.json` and `core-node-checkpoint-12.json` are the
+full core benchmark there, loaded with `NODE_ENV` not set, so on the
+development path of the `lost-write` check. Both pass `--check`. Every
+ratio is inside its limit (the median, with the limit beside it):
+
+| Ratio           |  Bun | Limit |  Node | Limit |
+| --------------- | ---: | ----: | ----: | ----: |
+| read            | 5.92 |    20 |  1.63 |   2.5 |
+| write           | 1.77 |   3.2 | 0.959 |   1.7 |
+| cached getter   | 13.5 |    41 |   2.4 |   5.3 |
+| cached snapshot | 3.86 |    10 | 0.824 |   1.8 |
+
+- On Bun the read and getter ratios rose because their divisor,
+  `proxy.read`, measured 2.0 ns against 2.59 at checkpoint 8, with
+  overlapping ranges; `store.read` (11.6 ns) and `getter.cached` (26.6 ns)
+  did not move.
+- `snapshot.cached` rose from 5.74 to 7.55 ns on Bun and from 15.4 to 18.5
+  on Node: the set lookup of the `lost-write` check, which stays in
+  production builds. Record 0036 states that cost (about 2 ns on Bun and
+  3.5 on Node).
+- The new row `snapshot.task` is 342 ns on Bun and 666 on Node, against
+  `snapshot.afterWrite` at 124,224 and 50,044: the condition of decision 36
+  still holds.
+- `collection.has.object` fell from 14,246 to 7,912 ns on Bun, with ranges
+  apart. `collections.ts` did not change since checkpoint 8; not
+  investigated, since it is faster. Every other row is within 9% of
+  checkpoint 8 on both engines, or faster: on Node `create.rows` fell 15%
+  and `collection.has.object` 12%, with overlapping ranges.
+
+Mutation over all seven target files (`bun run test:mutation`): 2,496
+mutants, 2,411 killed, 28 timed out, 57 equivalent, none unexplained and
+no stale entry. The full suite (1,998 tests), lint, the typecheck,
+coverage, `bun run size` (the main entry 5,321 bytes, budget 5,428,
+ceiling 5,575; `./utils` adds 3,999, `./collections` 881, `./react` 1,656,
+`./vue` 335, `./angular` 338, `./solid` 309, `./svelte` 174,
+`./react/server` 152, each under its budget), `bun run check:floor`,
+`bun run check:package`, both fuzz files with 600 seeds, the React
+compatibility suite, the browser suite in Chromium (57 tests),
+`bun run docs:build` and `bun run docs:test` (38 of 38) pass at
+`258e69f`. The pull request's CI passed on that commit: CI (with the
+browser suite in all three browsers), Docs, React compatibility and the
+Next.js integration.
