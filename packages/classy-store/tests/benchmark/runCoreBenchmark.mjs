@@ -265,6 +265,35 @@ const metrics = [
     },
   },
   {
+    name: 'own.method',
+    about: 'Call a method held in a field of an object literal',
+    setup() {
+      const store = createClassyStore({
+        count: 0,
+        inc() {
+          this.count++;
+        },
+      });
+      return (iterations) => {
+        for (let index = 0; index < iterations; index++) store.inc();
+        return store.count;
+      };
+    },
+  },
+  {
+    name: 'own.fn.read',
+    about: 'Read and call an arrow function held in a field',
+    setup() {
+      const store = createClassyStore({fmt: (value) => value});
+      return (iterations) => {
+        let sum = 0;
+        for (let index = 0; index < iterations; index++)
+          sum += store.fmt(index);
+        return sum;
+      };
+    },
+  },
+  {
     name: 'store.batch10',
     about: 'One batch() of ten writes',
     setup() {

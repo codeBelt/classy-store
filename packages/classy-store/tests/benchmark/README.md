@@ -24,6 +24,13 @@ reported. A run of a few metrics takes a fraction of the time of a full one.
 Run it on a quiet machine. Both engines matter: they do not agree on what is
 fast, and most applications run on V8.
 
+## Rows for functions held in fields
+
+Decision record 0001 is measured by two rows: `own.method`, a call of a
+method held in a field of an object literal, and `own.fn.read`, a read and
+call of an arrow function held in a field. `store.method` times a method on
+a class prototype.
+
 ## Rows beyond the core
 
 Most rows time the main entry. Two time a reactive collection, because a
