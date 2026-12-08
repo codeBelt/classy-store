@@ -270,7 +270,14 @@ commit. Its working results are in `review/stage-4/`.
 - Checkpoint 3 passes at `18c55bc`: `review/stage-4/README.md` has its
   figures. The browser suite runs in CI only.
 
-**Next:** step 4, the getters (T-17 to T-23).
+- Step 4 is built by helper agents in throwaway worktrees, from the brief
+  `review/stage-4/briefs/step4.md`, in batches that follow the chain of
+  tasks: T-17 and T-18 (branch `stage4/t17-t18`, started), then T-19 alone,
+  then T-20 to T-23, then T-24. Each batch reaches this branch only after
+  the orchestrating agent has read its diff against decision 10 and run
+  every check and timing itself, one commit per task.
+
+**Next:** review and bring in T-17 and T-18, then T-19.
 
 The throwaway worktrees of the step 7 fixers are in the scratchpad, on the
 branches `step7/fix-spec`, `step7/fix-records` and `step7/fix-tasks`, which
