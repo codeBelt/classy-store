@@ -372,7 +372,7 @@ export function subscribe(
 9. Delivery stops after 100 rounds. It then reports once, with
    `[delivery-loop]`, through the same channel as a subscriber's error. The
    store keeps the writes, and the subscribers that were waiting are called
-   at the next write [D13].
+   at the next write below the node they subscribed to [D13].
 10. A synchronous subscriber of store A that writes store B makes B current at
     once; B's subscribers hear a round later. Inside one round, an adapter
     value of B may lag behind B [D13].

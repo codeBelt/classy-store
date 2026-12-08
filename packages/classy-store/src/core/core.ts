@@ -407,38 +407,38 @@ export function getInternal(proxy: object): StoreInternal {
  */
 function notifyMutation(internal: StoreInternal): void {
   const owners = internal.ancestors();
+  // Synchronous subscribers wait while a store method, an array operation or
+  // `batch()` is open, and while a round of delivery is running.
+  const waits = transactionDepth || delivering;
+  let heard = false;
   // Invalidate every path before any synchronous subscriber reads a snapshot.
-  for (const node of owners) node.version++;
-  if (transactionDepth) {
-    // Inside a store method or array operation: tell synchronous subscribers
-    // once, when the outermost call returns.
-    for (const node of owners) {
-      if (node.syncListeners.size) pendingSync.add(node);
-    }
-  } else {
-    deliver(owners, 'syncListeners');
-  }
   for (const node of owners) {
-    if (!node.batchedListeners.size) continue;
-    if (!pendingNotifications.size) queueMicrotask(flushNotifications);
-    pendingNotifications.add(node);
+    node.version++;
+    if (node.syncListeners.size) {
+      if (waits) pendingSync.add(node);
+      else heard = true;
+    }
+    if (node.batchedListeners.size) {
+      if (!pendingBatched.size) queueMicrotask(flushBatched);
+      pendingBatched.add(node);
+    }
   }
+  // Nothing waits, so the first round reads the owners of this write.
+  if (heard) flushSync(owners);
 }
 
-const pendingNotifications = new Set<StoreInternal>();
+// One queue for every store: the nodes whose subscribers wait for a round.
+const pendingSync = new Set<StoreInternal>();
+const pendingBatched = new Set<StoreInternal>();
+let delivering = false;
 
 // ── Transactions ──────────────────────────────────────────────────────────────
 
 let transactionDepth = 0;
-const pendingSync = new Set<StoreInternal>();
 
 /** Close one transaction level; the outermost one notifies sync subscribers. */
 function settleTransaction(): void {
-  if (--transactionDepth === 0 && pendingSync.size) {
-    const owners = new Set(pendingSync);
-    pendingSync.clear();
-    deliver(owners, 'syncListeners');
-  }
+  if (--transactionDepth === 0 && pendingSync.size) flushSync();
 }
 
 type Method = (...args: unknown[]) => unknown;
@@ -583,19 +583,59 @@ export function batch<T>(run: () => T): T {
   }
 }
 
-function flushNotifications(): void {
-  const owners = new Set(pendingNotifications);
-  pendingNotifications.clear();
-  deliver(owners, 'batchedListeners');
+/**
+ * Call the synchronous subscribers of `first`, the owners of a write made
+ * while nothing waited, then of every node written meanwhile. A write made by
+ * a subscriber is queued, and delivered when the round that is running ends;
+ * inside a round this returns at once.
+ */
+function flushSync(first?: Set<StoreInternal>): void {
+  if (delivering) return;
+  delivering = true;
+  try {
+    if (first) firstRound(first);
+    // The first round counts as round 0.
+    drain(pendingSync, 'syncListeners', first ? 1 : 0);
+  } finally {
+    delivering = false;
+  }
 }
 
-function deliver(
-  owners: Set<StoreInternal>,
-  kind: 'syncListeners' | 'batchedListeners',
-): void {
-  // Copy first: a listener may subscribe or unsubscribe during delivery.
+/** The first round of a direct write, on a loop of its own over its owners. */
+function firstRound(owners: Set<StoreInternal>): void {
   const listeners: (() => void)[] = [];
-  for (const node of owners) listeners.push(...node[kind]);
+  for (const node of owners) listeners.push(...node.syncListeners);
+  callAll(listeners);
+}
+
+/**
+ * One microtask serves every batched round, those that subscribers cause too.
+ * A microtask queued by a write inside a round finds that write delivered.
+ */
+function flushBatched(): void {
+  drain(pendingBatched, 'batchedListeners');
+}
+
+/** Deliver the rounds that `pending` holds, counting from round `from`. */
+function drain(
+  pending: Set<StoreInternal>,
+  kind: 'syncListeners' | 'batchedListeners',
+  from = 0,
+): void {
+  for (let round = from; pending.size; round++) {
+    if (round === 100) {
+      reportLoop(pending);
+      return;
+    }
+    // Copy first: a listener may subscribe or unsubscribe during delivery.
+    const listeners: (() => void)[] = [];
+    for (const node of pending) listeners.push(...node[kind]);
+    pending.clear();
+    callAll(listeners);
+  }
+}
+
+function callAll(listeners: (() => void)[]): void {
   for (const listener of listeners) {
     try {
       listener();
@@ -603,6 +643,16 @@ function deliver(
       console.error(error);
     }
   }
+}
+
+/**
+ * Delivery stops after 100 rounds, where a subscriber that writes on every
+ * call would recurse for ever. The writes stay; the subscribers that were
+ * waiting are called at the next write to their node.
+ */
+function reportLoop(pending: Set<StoreInternal>): void {
+  pending.clear();
+  console.error(new Error(codedMessage('delivery-loop')));
 }
 
 /**
@@ -987,7 +1037,9 @@ export function createClassyStore<T extends object>(instance: T): T {
  * proxies. By default, the callback fires once per batched mutation turn
  * (coalesced via `queueMicrotask`). Pass `{sync: true}` to be notified in the
  * same call stack: after each direct write, and once after each store method
- * or array operation.
+ * or array operation. A write made inside a subscriber is delivered in a round
+ * after the one that is running; delivery stops after 100 rounds and reports
+ * `delivery-loop`.
  *
  * @param proxy - A reactive proxy created by `createClassyStore()`, or a nested proxy read from one.
  * @param callback - Invoked when that proxy's subtree changes.
@@ -1003,10 +1055,19 @@ export function subscribe(
   const listeners = options?.sync
     ? internal.syncListeners
     : internal.batchedListeners;
+  // The state this subscription was last called for, or was created in.
+  let seen = internal.version;
+  let removed = false;
   // One entry per call: registering a callback twice gives two subscriptions.
-  const listener = () => callback();
+  const listener = () => {
+    // Removed since the round began, or already called for this state.
+    if (removed || seen === internal.version) return;
+    seen = internal.version;
+    callback();
+  };
   listeners.add(listener);
   return () => {
+    removed = true;
     listeners.delete(listener);
     internal.suspendIfDetached();
   };

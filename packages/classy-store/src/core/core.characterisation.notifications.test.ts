@@ -412,9 +412,8 @@ describe('batched delivery and microtask turns', () => {
 });
 
 describe('subscribing or unsubscribing between a write and its delivery', () => {
-  // FINDING: whether a late batched subscriber hears about an earlier write of
-  // the same turn depends on whether its node had another batched subscriber
-  // when the write happened. This test and the next one pin the two outcomes.
+  // A subscriber hears only writes made after it subscribed (decision 13),
+  // whether or not its node had another subscriber of its kind at the time.
   it('a batched subscriber added after a write is not told about it when its node had no batched subscriber at that time', async () => {
     const store = createClassyStore({count: 0});
     const calls: string[] = [];
@@ -428,9 +427,7 @@ describe('subscribing or unsubscribing between a write and its delivery', () => 
     expect(calls).toEqual(['sync']);
   });
 
-  // FINDING: the other half of the pair above. The late subscriber is called
-  // for a write that happened before it subscribed.
-  it('a batched subscriber added after a write is told about it when its node already had a batched subscriber', async () => {
+  it('a batched subscriber added after a write is not told about it when its node already had a batched subscriber', async () => {
     const store = createClassyStore({count: 0});
     const calls: string[] = [];
     subscribe(store, () => calls.push('early batched'));
@@ -439,11 +436,14 @@ describe('subscribing or unsubscribing between a write and its delivery', () => 
     subscribe(store, () => calls.push('late batched'));
     await flush();
 
-    expect(calls).toEqual(['early batched', 'late batched']);
+    expect(calls).toEqual(['early batched']);
+
+    store.count = 2;
+    await flush();
+
+    expect(calls).toEqual(['early batched', 'early batched', 'late batched']);
   });
 
-  // FINDING: the same dependence for sync subscribers inside a transaction.
-  // This test and the next one pin the two outcomes.
   it('a sync subscriber added inside a batch after a write is not told about it when its node had no sync subscriber at that time', () => {
     const store = createClassyStore({count: 0});
     const calls: string[] = [];
@@ -456,8 +456,7 @@ describe('subscribing or unsubscribing between a write and its delivery', () => 
     expect(calls).toEqual([]);
   });
 
-  // FINDING: the other half of the pair above.
-  it('a sync subscriber added inside a batch after a write is told about it when its node already had a sync subscriber', () => {
+  it('a sync subscriber added inside a batch after a write is not told about it when its node already had a sync subscriber', () => {
     const store = createClassyStore({count: 0});
     const calls: string[] = [];
     subscribe(store, () => calls.push('early sync'), {sync: true});
@@ -467,7 +466,11 @@ describe('subscribing or unsubscribing between a write and its delivery', () => 
       subscribe(store, () => calls.push('late sync'), {sync: true});
     });
 
-    expect(calls).toEqual(['early sync', 'late sync']);
+    expect(calls).toEqual(['early sync']);
+
+    store.count = 2;
+
+    expect(calls).toEqual(['early sync', 'early sync', 'late sync']);
   });
 
   it('a batched subscriber removed after a write and before its delivery is not called', async () => {
@@ -499,7 +502,7 @@ describe('subscribing or unsubscribing between a write and its delivery', () => 
 });
 
 describe('a write made inside a sync subscriber', () => {
-  it('is delivered at once, inside the delivery that is still running', () => {
+  it('is delivered after the round that is running, before the write returns', () => {
     const store = createClassyStore({source: 0, copy: 0});
     const calls: string[] = [];
     const values = () => {
@@ -519,22 +522,19 @@ describe('a write made inside a sync subscriber', () => {
 
     store.source = 1;
 
-    // The copier's own write notifies both subscribers before the copier
-    // returns; only then does the first delivery reach the reader.
+    // The copier's own write waits for the round to end. The reader was told
+    // of the state after it already, so only the copier hears it.
     expect(calls).toEqual([
       'copier enters: source=1 copy=0',
+      'copier leaves: source=1 copy=1',
+      'reader: source=1 copy=1',
       'copier enters: source=1 copy=1',
       'copier leaves: source=1 copy=1',
-      'reader: source=1 copy=1',
-      'copier leaves: source=1 copy=1',
-      'reader: source=1 copy=1',
     ]);
   });
 
-  // FINDING: a subscriber that runs after the writing one hears about the
-  // first write only after it has heard about the second, so it is called
-  // twice with the identical snapshot and never sees the state in between.
-  it('a subscriber that runs after the writing one is called twice with the same snapshot', () => {
+  // Decision 13: a subscriber is not called again for a state it was told of.
+  it('a subscriber that runs after the writing one is called once, with the state after the write', () => {
     const store = createClassyStore({source: 0, copy: 0});
     const seen: unknown[] = [];
     subscribe(
@@ -548,11 +548,8 @@ describe('a write made inside a sync subscriber', () => {
 
     store.source = 1;
 
-    expect(seen).toEqual([
-      {source: 1, copy: 1},
-      {source: 1, copy: 1},
-    ]);
-    expect(seen[0]).toBe(seen[1]);
+    expect(seen).toEqual([{source: 1, copy: 1}]);
+    expect(seen[0]).toBe(snapshot(store));
   });
 
   it('a subscriber that runs before the writing one sees each state in turn', () => {
@@ -581,14 +578,14 @@ describe('a write made inside a sync subscriber', () => {
     expect(calls).toEqual([
       'reader: source=1 copy=0',
       'copier enters',
+      'copier leaves',
       'reader: source=1 copy=1',
       'copier enters',
-      'copier leaves',
       'copier leaves',
     ]);
   });
 
-  it('a write to a second store notifies that store before the first store has finished its own delivery', () => {
+  it('a write to a second store notifies that store after the round of the first store', () => {
     const first = createClassyStore({value: 0});
     const second = createClassyStore({value: 0});
     const calls: string[] = [];
@@ -615,13 +612,13 @@ describe('a write made inside a sync subscriber', () => {
 
     expect(calls).toEqual([
       'first store, forwarding subscriber enters',
-      'second store subscriber sees 1',
       'first store, forwarding subscriber leaves',
       'first store, next subscriber',
+      'second store subscriber sees 1',
     ]);
   });
 
-  it('writes grouped by batch() inside the subscriber are delivered once, when that batch ends', () => {
+  it('writes grouped by batch() inside the subscriber are delivered once, after the round', () => {
     const store = createClassyStore({
       source: 0,
       copy: 0,
@@ -657,11 +654,10 @@ describe('a write made inside a sync subscriber', () => {
     expect(calls).toEqual([
       'copier enters: source=1 copy=0 copies=0',
       'copier wrote two fields',
+      'copier leaves',
+      'reader: source=1 copy=1 copies=1',
       'copier enters: source=1 copy=1 copies=1',
       'copier leaves',
-      'reader: source=1 copy=1 copies=1',
-      'copier leaves',
-      'reader: source=1 copy=1 copies=1',
     ]);
   });
 
@@ -683,10 +679,9 @@ describe('a write made inside a sync subscriber', () => {
     expect(seen).toEqual([{source: 1, copy: 1}]);
   });
 
-  // FINDING: nothing stops a subscriber that writes on every call. The
-  // recursion runs until the stack overflows; the overflow is then reported
-  // through console.error like any subscriber error, the writer is told
-  // nothing, and the store keeps the thousands of writes that were made.
+  // Delivery stops after 100 rounds (decision 13). The stop is reported once
+  // through console.error, like a subscriber error, the writer is told
+  // nothing, and the store keeps the writes that were made.
   describe('when the subscriber writes on every call', () => {
     let report: Mock<typeof console.error>;
 
@@ -698,7 +693,7 @@ describe('a write made inside a sync subscriber', () => {
       report.mockRestore();
     });
 
-    it('recurses until the stack overflows, and reports the overflow instead of throwing it to the writer', () => {
+    it('stops after 100 rounds, and reports it instead of throwing it to the writer', () => {
       const store = createClassyStore({count: 0});
       subscribe(
         store,
@@ -712,19 +707,19 @@ describe('a write made inside a sync subscriber', () => {
         store.count = 1;
       }).not.toThrow();
 
-      // How deep the recursion gets, and how many times the overflow is
-      // reported on the way back up, depends on the engine's stack size.
-      expect(store.count).toBeGreaterThan(1);
-      expect(report.mock.calls.length).toBeGreaterThan(0);
+      expect(store.count).toBe(101);
+      expect(report.mock.calls.length).toBe(1);
       for (const [error] of report.mock.calls) {
-        expect(error).toBeInstanceOf(RangeError);
+        expect((error as Error).message).toBe(
+          '@codebelt/classy-store [delivery-loop]',
+        );
       }
     });
   });
 });
 
 describe('a write made inside a batched subscriber', () => {
-  it('is delivered by a microtask of its own, after the delivery that is running', async () => {
+  it('is delivered in the same microtask, after the round that is running', async () => {
     const store = createClassyStore({count: 0});
     const calls: string[] = [];
     subscribe(store, () => {
@@ -740,22 +735,20 @@ describe('a write made inside a batched subscriber', () => {
     queueMicrotask(() => calls.push('microtask queued after the first write'));
     await flush();
 
-    // The second delivery was queued while the first one ran, so it comes
-    // after a microtask that was queued before the first one started.
+    // The second round runs in the microtask of the first, so it comes
+    // before a microtask that was queued before the first one started. The
+    // reader was told of the state after the write already.
     expect(calls).toEqual([
       'writer sees 1',
       'writer wrote 2',
       'reader sees 2',
-      'microtask queued after the first write',
       'writer sees 2',
-      'reader sees 2',
+      'microtask queued after the first write',
     ]);
   });
 
-  // FINDING: a batched subscriber that runs after the writing one is called
-  // again by the second delivery although nothing changed since its first
-  // call; it gets the identical snapshot twice.
-  it('a subscriber that runs after the writing one is called again with an unchanged snapshot', async () => {
+  // Decision 13: a subscriber is not called again for a state it was told of.
+  it('a subscriber that runs after the writing one is called once, with the state after the write', async () => {
     const store = createClassyStore({count: 0});
     const seen: unknown[] = [];
     subscribe(store, () => {
@@ -766,8 +759,8 @@ describe('a write made inside a batched subscriber', () => {
     store.count = 1;
     await flush();
 
-    expect(seen).toEqual([{count: 2}, {count: 2}]);
-    expect(seen[0]).toBe(seen[1]);
+    expect(seen).toEqual([{count: 2}]);
+    expect(seen[0]).toBe(snapshot(store));
   });
 
   it('a subscriber that runs before the writing one sees each state once', async () => {
@@ -811,11 +804,9 @@ describe('a write made inside a batched subscriber', () => {
     ]);
   });
 
-  // FINDING: nothing bounds a batched subscriber that writes on every call
-  // either. Each delivery queues the next one as a microtask, so no timer or
-  // I/O callback runs until the subscriber stops writing; one that never
-  // stops would hang the event loop. The writer here stops at 50.
-  it('a subscriber that writes on each call is served in back-to-back microtasks, ahead of a timer that was already due', async () => {
+  // One microtask serves every round, so no timer runs until the subscriber
+  // stops writing or 100 rounds have run. The writer here stops at 50.
+  it('a subscriber that writes on each call is served in one microtask, ahead of a timer that was already due', async () => {
     const store = createClassyStore({count: 0});
     const seenByTimer: number[] = [];
     subscribe(store, () => {
@@ -1023,7 +1014,7 @@ describe('a subscriber that throws', () => {
     expect(seen).toEqual([1]);
   });
 
-  it('a throw inside a nested delivery is reported once for each delivery, and both deliveries finish', () => {
+  it('a throw in a round followed by a queued write is reported once, and both rounds finish', () => {
     const store = createClassyStore({source: 0, copy: 0});
     const calls: string[] = [];
     const failure = new Error('boom');
@@ -1047,15 +1038,15 @@ describe('a subscriber that throws', () => {
 
     store.source = 1;
 
+    // The thrower was told of the state after the copier's write already.
     expect(calls).toEqual([
       'copier enters',
+      'copier leaves',
+      'thrower',
       'copier enters',
       'copier leaves',
-      'thrower',
-      'copier leaves',
-      'thrower',
     ]);
-    expect(report.mock.calls).toEqual([[failure], [failure]]);
+    expect(report.mock.calls).toEqual([[failure]]);
   });
 
   // FINDING: only a synchronous throw is caught. A subscriber that returns a
@@ -1206,12 +1197,9 @@ describe('unsubscribing during delivery', () => {
     },
   );
 
-  // FINDING: the subscribers of a delivery are copied before the first one
-  // runs, so one that an earlier subscriber removes is still called once,
-  // after its unsubscribe function has returned. The adapters guard against
-  // this with a flag of their own.
+  // A subscriber removed during a round is not called (decision 13).
   it.each(kinds)(
-    'a $kind subscriber removed by an earlier one is still called once in the delivery that is running',
+    'a $kind subscriber removed by an earlier one is not called in the round that is running',
     async ({options}) => {
       const store = createClassyStore({count: 0});
       const calls: string[] = [];
@@ -1228,25 +1216,20 @@ describe('unsubscribing during delivery', () => {
 
       store.count = 1;
       await flush();
-      expect(calls).toEqual([
-        'remover, after unsubscribing the later one',
-        'later',
-      ]);
+      expect(calls).toEqual(['remover, after unsubscribing the later one']);
 
       store.count = 2;
       await flush();
       expect(calls).toEqual([
         'remover, after unsubscribing the later one',
-        'later',
         'remover, after unsubscribing the later one',
       ]);
     },
   );
 
-  // FINDING: the same across nodes. A root subscriber removed while a nested
-  // node is being delivered is still called for that write.
+  // The same across nodes.
   it.each(kinds)(
-    'a root $kind subscriber removed by a nested one is still called once in the delivery that is running',
+    'a root $kind subscriber removed by a nested one is not called in the round that is running',
     async ({options}) => {
       const store = createClassyStore({user: {name: 'a'}});
       const calls: string[] = [];
@@ -1267,7 +1250,6 @@ describe('unsubscribing during delivery', () => {
 
       expect(calls).toEqual([
         'user, after unsubscribing the root one',
-        'root',
         'user, after unsubscribing the root one',
       ]);
     },

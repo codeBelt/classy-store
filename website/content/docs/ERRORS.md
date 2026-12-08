@@ -61,6 +61,21 @@ A function that needs a store was given something else: `snapshot()`,
 Pass the proxy that `createClassyStore()` returned, or a nested object read
 from it, not the object you passed to `createClassyStore()` or a snapshot.
 
+## `delivery-loop`
+
+Logged once with `console.error`, where a subscriber's error is logged, when
+delivery to subscribers reached 100 rounds: a subscriber wrote to the store
+each time it was called, or subscribers of two stores wrote to each other. A
+write made inside a subscriber is delivered in a round after the one that is
+running, so a loop never ends on its own. The store keeps every write. The
+subscribers that were waiting are called at the next write, and nothing is
+thrown to the code that wrote.
+
+Make the subscriber stop writing once the state is right, for example
+`if (store.copy !== store.source) store.copy = store.source`. A subscriber
+hears of its own write once, so the loop ends at the first call that writes
+nothing. For a value that follows other fields, a getter is often simpler.
+
 ## `vue-no-scope`
 
 The Vue `useClassyStore()` was called with no active effect scope, so its

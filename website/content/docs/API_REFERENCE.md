@@ -346,6 +346,22 @@ A subscription observes the subtree of the proxy it is given. Pass a store to ob
 
 Each call is its own registration. Subscribing the same callback twice produces two notifications per change, and each returned function removes only its own registration.
 
+Subscribers are called in rounds, in the order they subscribed. A subscriber hears only writes made after `subscribe()` returned, and none after its unsubscribe function returned, also when it is removed or added by another subscriber in the middle of a round: a subscriber added during a round hears the next change, not the one in flight.
+
+A write made inside a subscriber is applied at once, so reads through the store are current, and is delivered in a round of its own after the round that is running: before the outermost write returns for `{sync: true}`, and in the same microtask for the default. That covers every store, so a synchronous subscriber of store A that writes store B makes B current at once, and B's subscribers hear of it a round later. Inside one round, a framework binding of B may therefore still show the old value of B. A subscriber hears of its own write once, so one that corrects state must stop writing once the state is right:
+
+```typescript
+subscribe(
+  store,
+  () => {
+    if (store.copy !== store.source) store.copy = store.source;
+  },
+  {sync: true},
+);
+```
+
+Delivery stops after 100 rounds, for a subscriber that writes on every call or subscribers that write to each other. It is reported once with `console.error` and the code [`delivery-loop`](./ERRORS.md#delivery-loop), the store keeps the writes, and the subscribers that were waiting are called at the next write.
+
 ```typescript
 import {subscribe} from '@codebelt/classy-store';
 

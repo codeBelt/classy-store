@@ -46,15 +46,6 @@
   },
   {
     "file": "src/core/core.ts",
-    "scope": "settleTransaction",
-    "mutator": "ConditionalExpression",
-    "original": "pendingSync.size",
-    "replacement": "true",
-    "occurrence": 1,
-    "reason": "Performance only: with nothing pending the block copies an empty set and delivers to no listener."
-  },
-  {
-    "file": "src/core/core.ts",
     "scope": "isImmutableValue",
     "mutator": "ConditionalExpression",
     "original": "snapshotSources.has(value)",
@@ -214,5 +205,41 @@
     "replacement": "true",
     "occurrence": 1,
     "reason": "Performance only: the length check is a fast path that spares a call on every write made while no getter runs. With the stack empty, `refuseGetterWrite` loops over no frame and returns."
+  },
+  {
+    "file": "src/core/core.ts",
+    "scope": "notifyMutation",
+    "mutator": "ConditionalExpression",
+    "original": "node.syncListeners.size",
+    "replacement": "true",
+    "occurrence": 1,
+    "reason": "Performance only: a node without a synchronous subscriber then joins the round, which collects no listener from it. Outside a transaction and a round the first round reads the owners anyway, so `heard` only starts an empty round."
+  },
+  {
+    "file": "src/core/core.ts",
+    "scope": "notifyMutation",
+    "mutator": "ConditionalExpression",
+    "original": "node.batchedListeners.size",
+    "replacement": "true",
+    "occurrence": 1,
+    "reason": "Performance only: every written node then joins the batched queue, and the first write of a turn queues the microtask even when no batched subscriber hears it. The round collects no listener from such a node. The only difference is that the microtask can be queued earlier among the application's own microtasks, which the spec leaves unspecified (decision 13)."
+  },
+  {
+    "file": "src/core/core.ts",
+    "scope": "notifyMutation",
+    "mutator": "ConditionalExpression",
+    "original": "!pendingBatched.size",
+    "replacement": "true",
+    "occurrence": 1,
+    "reason": "Performance only: every write that a batched subscriber hears then queues a microtask. Each one drains what is pending, and a subscriber is skipped for a state it was told of, so every subscriber is still called once per change and in the same order. Only where a round falls among the application's own microtasks can move, which the spec leaves unspecified (decision 13)."
+  },
+  {
+    "file": "src/core/core.ts",
+    "scope": "settleTransaction",
+    "mutator": "ConditionalExpression",
+    "original": "pendingSync.size",
+    "replacement": "true",
+    "occurrence": 1,
+    "reason": "Performance only: with nothing waiting, flushSync runs one round over the empty queue, which collects no listener and ends; inside a round it returns at once. The check spares a method or batch() with no synchronous subscriber that round."
   }
 ]
