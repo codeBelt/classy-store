@@ -138,8 +138,17 @@ export type PersistOptions<T extends object> = {
    *
    * Automatic operations report errors without rejecting. Explicit save,
    * clear, and rehydrate calls also reject their promise with the original error.
+   *
+   * The handle is passed as the third argument, so that a report from the
+   * first read, which can come before `persist()` returns, can call
+   * `clear()`. Without `onError`, a report goes to `console.error` with the
+   * code `persist-failed`; an error thrown here is logged there too.
    */
-  onError?: (error: unknown, operation: PersistOperation) => void;
+  onError?: (
+    error: unknown,
+    operation: PersistOperation,
+    handle: PersistHandle,
+  ) => void;
 };
 
 /** Operation that can produce an `onError` callback invocation. */

@@ -37,38 +37,48 @@ describe('persist stored records that are not an envelope', () => {
     ['an object without state', '{"version":0}'],
     ['an envelope whose state is null', '{"version":0,"state":null}'],
     ['an envelope whose state is a string', '{"version":0,"state":"text"}'],
-  ])('%s is skipped without reporting an error', async (_name, record) => {
-    const onError = mock(() => {});
-    const store = createClassyStore({count: 1});
-    const handle = persist(store, {
-      name: 'draft',
-      storage: recordStorage(record).storage,
-      skipHydration: true,
-      onError,
-    });
-    handles.push(handle);
+  ])(
+    '%s is reported as persist-invalid and replaced by the next save',
+    async (_name, record) => {
+      const onError = mock(() => {});
+      const backing = recordStorage(record);
+      const store = createClassyStore({count: 1});
+      const handle = persist(store, {
+        name: 'draft',
+        storage: backing.storage,
+        skipHydration: true,
+        onError,
+      });
+      handles.push(handle);
 
-    await expect(handle.rehydrate()).resolves.toBeUndefined();
+      const rehydrated = handle.rehydrate();
+      await expect(rehydrated).rejects.toThrow(
+        '@codebelt/classy-store [persist-invalid]: draft',
+      );
 
-    expect(store.count).toBe(1);
-    expect(onError).not.toHaveBeenCalled();
-    expect(handle.getSnapshot().lastError).toBeNull();
-    expect(handle.isExpired).toBe(false);
-  });
+      expect(store.count).toBe(1);
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(handle.getSnapshot().lastError?.operation).toBe('parse');
+      expect(handle.isExpired).toBe(false);
+      await handle.save();
+      expect(backing.saved).toBe('{"version":0,"state":{"count":1}}');
+    },
+  );
 
-  // FINDING: an array where the state object should be passes the envelope check, so its length is restored into a field named `length`.
-  test('a record whose state is an array writes the array length into a field named length', async () => {
+  // Stage 1 finding 53: an array where the state object should be passed the envelope check, so its length was restored into a field named `length`.
+  test('a record whose state is an array is reported and restores nothing', async () => {
     const store = createClassyStore({count: 0, length: 0});
     const handle = persist(store, {
       name: 'draft',
       storage: recordStorage('{"version":0,"state":[1,2,3]}').storage,
+      onError: () => {},
     });
     handles.push(handle);
 
     await handle.hydrated;
 
-    expect(store.length).toBe(3);
-    expect(handle.getSnapshot().lastError).toBeNull();
+    expect(store.length).toBe(0);
+    expect(handle.getSnapshot().lastError?.operation).toBe('parse');
   });
 });
 

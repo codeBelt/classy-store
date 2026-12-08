@@ -212,7 +212,9 @@ The public merge option accepts `shallow` or a function. Shallow merging replace
 ### Error Handling
 
 - **Corrupted JSON** in storage (`JSON.parse` throws): reported as `parse` through `onError` and status, with no state changes.
-- **Invalid envelope** (missing `.state` or not an object): detected by shape check, skipped silently.
+- **Invalid envelope** (an envelope or `state` that is not a plain object, a bad `version` or `expiresAt`): reported as `parse` with an `Error` carrying `persist-invalid`; the next save replaces it.
+- **A newer record, or one that `migrate`, `merge` or a `deserialize` failed on**: reported as `parse` (`persist-newer`, `persist-not-plain`, or the thrown value). The handle does not write while it is there, until `clear()`, a `rehydrate()` that restores, finds none or finds nothing to keep, or such a record or its removal from another tab.
+- **Reports** go to `onError(error, operation, handle)`, or, without it, to `console.error` with the code `persist-failed`. An error thrown by `onError` is logged with `console.error`.
 - **Adapter read errors** during `storage.getItem()` are reported as `read` when the request is current. Exceptions during migration, deserialization, merge, or assignment are reported as `parse`. Initial hydration settles after reporting. Explicit `rehydrate()` rejects with the original error.
 - **Serialization and storage writes** report `write` for failures in a property's serializer, `JSON.stringify`, or `storage.setItem()`. Storage removal failures report `remove`.
 
@@ -231,7 +233,7 @@ sequenceDiagram
   LS->>Event: StorageEvent { key: 'my-store', newValue: newJSON }
   Event->>TabB: onStorageEvent fires
   TabB->>TabB: if key !== name → ignore
-  TabB->>TabB: if newValue is null → ignore (cleared)
+  TabB->>TabB: if newValue is null → may write again, nothing to restore (cleared)
   TabB->>TabB: if storageArea now contains another value → ignore (obsolete)
   TabB->>TabB: applyPersistedState(newValue)
   Note over TabB: proxy[key] = value → SET trap → reactivity

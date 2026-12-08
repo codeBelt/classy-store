@@ -1,4 +1,12 @@
-import {afterEach, describe, expect, type Mock, spyOn, test} from 'bun:test';
+import {
+  afterEach,
+  describe,
+  expect,
+  type Mock,
+  mock,
+  spyOn,
+  test,
+} from 'bun:test';
 import {createClassyStore} from '../../index';
 import type {PersistHandle, StorageAdapter} from '../index';
 import {persist} from '../index';
@@ -101,4 +109,95 @@ describe('persist storage listener', () => {
     expect(() => handle.dispose()).not.toThrow();
     expect(handle.getSnapshot().isDisposed).toBe(true);
   });
+});
+
+describe('a record from another tab (decision 21)', () => {
+  const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const record = (version: number, state: object) =>
+    JSON.stringify({version, state});
+  function shared(initial: string | null) {
+    const backing: {saved: string | null; storage: StorageAdapter} = {
+      saved: initial,
+      storage: {
+        getItem: () => backing.saved,
+        setItem: (_name: string, value: string) => {
+          backing.saved = value;
+        },
+        removeItem: () => {
+          backing.saved = null;
+        },
+      } as StorageAdapter,
+    };
+    return backing;
+  }
+  const arrive = (newValue: string | null) =>
+    globalThis.dispatchEvent(new StorageEvent('storage', {key: 'k', newValue}));
+
+  test('path 7 with syncTabs: a newer record that arrives stops an older tab from writing over it', async () => {
+    const backing = shared(record(1, {old: 3}));
+    const onError = mock(() => {});
+    const older = createClassyStore({old: 0});
+    handles.push(
+      persist(older, {
+        name: 'k',
+        storage: backing.storage,
+        version: 1,
+        syncTabs: true,
+        onError,
+      }),
+    );
+    expect(older.old).toBe(3);
+
+    // The newer tab migrates, edits and writes; its event reaches the older one.
+    const newer = createClassyStore({n: 0});
+    handles.push(
+      persist(newer, {
+        name: 'k',
+        storage: backing.storage,
+        version: 2,
+        migrate: (state) => ({n: state.old}),
+      }),
+    );
+    newer.n = 4;
+    await tick();
+    arrive(backing.saved);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect((onError.mock.calls[0] as unknown as [Error])[0].message).toBe(
+      '@codebelt/classy-store [persist-newer]: k',
+    );
+
+    older.old = 99;
+    await tick();
+    expect(backing.saved).toBe(record(2, {n: 4}));
+  });
+
+  test.each([
+    ['its removal', null],
+    ['a record with nothing to keep', 'not json'],
+    ['a record it can restore', record(1, {n: 5})],
+  ])(
+    'a blocked handle writes again when %s arrives from another tab',
+    async (_name, next) => {
+      const backing = shared(record(2, {n: 7}));
+      const store = createClassyStore({n: 0});
+      handles.push(
+        persist(store, {
+          name: 'k',
+          storage: backing.storage,
+          version: 1,
+          syncTabs: true,
+          onError: () => {},
+        }),
+      );
+      store.n = 1;
+      await tick();
+      expect(backing.saved).toBe(record(2, {n: 7}));
+
+      backing.saved = next;
+      arrive(next);
+      store.n = 2;
+      await tick();
+      expect(backing.saved).toBe(record(1, {n: 2}));
+    },
+  );
 });

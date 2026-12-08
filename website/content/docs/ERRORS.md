@@ -132,6 +132,53 @@ writes and schedules nothing.
 
 Call `persist()` again for a new handle.
 
+## `persist-failed`
+
+Logged with `console.error`, in every build, for each report of a `persist()`
+handle that has no `onError`. The first argument reads
+`@codebelt/classy-store [persist-failed]: <operation> "<key>"`, where the
+operation is `'read'`, `'write'`, `'remove'` or `'parse'`; the second is the
+error, which may carry one of the codes below or be the value your storage
+or callback threw.
+
+Pass `onError` to handle reports yourself; it replaces this default. It
+receives the handle as its third argument, so it can call `clear()`.
+
+## `persist-invalid`
+
+A stored record that parses but holds nothing a release could use: an
+envelope that is not an object, a `state` that is not a plain object, a
+`version` that is not a finite number of 0 or more, or an `expiresAt` that is
+neither a number, `null` nor missing. It is an `Error` reported as
+`'parse'`; the text is the storage key. The store keeps its state, and the
+next save replaces the record.
+
+Nothing needs to be done unless the record should have been readable: check
+what wrote it.
+
+## `persist-newer`
+
+A stored record has a version above the handle's `version`: a newer build of
+the application wrote it, in another tab or before a rollback. It is an
+`Error` reported as `'parse'`; the text is the storage key. `migrate` is not
+called, and the handle does not write while the record is there, so the
+newer build's data is kept. `save()` rejects with the same error.
+
+The handle writes again after `clear()`, after a `rehydrate()` that restores
+a record or finds none, and when another tab replaces or removes the record.
+To give up the newer data, call `handle.clear()` from `onError`.
+
+## `persist-not-plain`
+
+`migrate` or `merge` returned a promise or another thenable, or a value that
+is not a plain object. It is an `Error` reported as `'parse'`; the text is
+the storage key. A rejection of the returned promise is handled, so none is
+left unhandled. The handle does not write while the record is there, so a
+corrected release can still read it.
+
+Return a plain object, synchronously. `migrate` cannot be `async`: do the
+asynchronous work before `persist()` is called.
+
 ## What 1.0 does not catch
 
 These mistakes are silent in 1.0. Each one is described in the guides; a

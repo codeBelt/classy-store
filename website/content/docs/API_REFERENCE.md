@@ -574,6 +574,11 @@ const handle = persist(todoStore, {name: 'todo-store', storage: localStorage});
 handle.dispose();
 ```
 
+`onError(error, operation, handle)` receives each report, with the handle as
+its third argument so it can call `clear()`. Without it, each report is one
+`console.error` call with the code `persist-failed`. A stored record the
+handle cannot use is reported as `'parse'`; see the [error codes](./ERRORS.md).
+
 > See the [Persist Tutorial](./PERSIST_TUTORIAL.md) and [Persist Architecture](./PERSIST_ARCHITECTURE.md).
 
 ### `devtools(store, options?)`

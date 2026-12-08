@@ -109,14 +109,14 @@ const handle = persist(todoStore, {
   properties: ['todos'], // Omit for initial data fields; [] persists no properties
   storage: localStorage, // Required adapter with getItem/setItem/removeItem; no default
   debounce: 500, // Coalesce rapid mutations into one write, in ms (default: 0)
-  version: 0, // Schema version number; triggers migrate when mismatched (default: 0)
-  migrate: (state, oldVersion) => state, // Return the migrated state when versions differ
+  version: 0, // Schema version, a finite number of 0 or more (default: 0)
+  migrate: (state, oldVersion) => state, // Called for a record of a lower version
   merge: 'shallow', // How to merge persisted state on hydration: 'shallow' | custom function
   skipHydration: false, // Set true to wait for a manual handle.rehydrate() call
   syncTabs: true, // Opt in to localStorage tab updates (default: false)
   expireIn: 1000, // TTL in ms; expired data is skipped on hydration. Resets on every write
   clearOnExpire: false, // Auto-remove storage key when expired data is found (default: false)
-  onError: (error, operation) => console.error(operation, error),
+  onError: (error, operation, handle) => console.error(operation, error), // Default: console.error
 });
 
 handle.isHydrated; // Whether a hydration attempt has settled, including failures
@@ -457,13 +457,61 @@ persist(todoStore, {
 });
 ```
 
-Migration runs only when stored and configured versions differ. Without a
-`migrate` callback, stored data from another version is ignored: the store keeps
-its current state and no error is reported. Raising `version` without providing
-`migrate` is therefore how you discard an old format. A stored record with no
-`version` field counts as version `0`. Validate the versions and shapes your
-`migrate` accepts. Migration and hydration do not automatically rewrite storage;
-a later save writes the configured version.
+A version is a finite number of 0 or more, `1.1` included, in the option and
+in a stored record. A stored record with no `version` field counts as version
+`0`; any other value, `null` and `"2"` included, leaves nothing to keep.
+
+`migrate` is called only for a record of a lower version. Without a `migrate`
+callback, a record of a lower version is ignored: the store keeps its current
+state and no error is reported. Raising `version` without providing `migrate`
+is therefore how you discard an old format. A record of a higher version was
+written by a newer build of your application: it is reported, `migrate` is not
+called, and this handle does not write over it. `migrate` must return a plain
+object, synchronously. Validate the versions and shapes your `migrate`
+accepts. Migration and hydration do not automatically rewrite storage; a later
+save writes the configured version.
+
+#### Stored records that are not restored
+
+A record that is read and not restored is one of five kinds:
+
+| Kind                          | What it is                                                                                                                                                                                         | What happens                                                                                |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Nothing to keep               | Not JSON; an envelope that is not an object; a `state` that is not a plain object; a version that is not a finite number of 0 or more; an `expiresAt` that is neither a number, `null` nor missing | Reported as `'parse'`. The next save replaces it                                            |
+| A lower version, no `migrate` | The documented way to drop an old format                                                                                                                                                           | Not used and not reported. The next save replaces it                                        |
+| From a newer version          | Its version is above the configured one                                                                                                                                                            | Reported as `'parse'`. `migrate` is not called. The handle does not write while it is there |
+| Not migrated or not merged    | `migrate`, `merge` or a `deserialize` threw, or `migrate` or `merge` returned a promise or something that is not a plain object                                                                    | Reported as `'parse'`. The handle does not write while it is there                          |
+| Not read                      | The read itself failed                                                                                                                                                                             | Reported as `'read'`                                                                        |
+
+A record whose time has elapsed is expired whatever its version, and is
+treated as expired before its version is looked at.
+
+While a handle does not write, an edit stays in the store and is not saved,
+and is not reported again; `save()` reports as `'write'` and rejects with the
+error that `lastError` holds, and a `rehydrate()` that finds the record again
+reports and rejects. The handle writes again after `clear()`, after a
+`rehydrate()` that restores a record, finds none or finds one with nothing to
+keep, and when another tab writes such a record or removes it. Edits made in
+the meantime are restored over if a later `rehydrate()` restores a record.
+
+Not writing is the failure that can be undone: a corrected release can still
+read the record. To give it up instead, call `clear()` from `onError`, which
+receives the handle as its third argument:
+
+```ts
+persist(todoStore, {
+  name: 'todo-store',
+  storage: localStorage,
+  onError: (error, operation, handle) => {
+    if (operation === 'parse') void handle.clear();
+  },
+});
+```
+
+Two losses stay, and nothing reports them. A tab of an older build that read
+the record before a newer build wrote it, and does not use `syncTabs`, writes
+over the newer record at its next edit: it cannot know. And a `migrate` that
+returns a wrong result without throwing is saved at the user's next edit.
 
 **Merge Strategies**
 
@@ -585,7 +633,11 @@ try {
 }
 ```
 
-An active handle reports failures through `onError` and status before rejecting with the original error. `PersistOperation` identifies the failing step. Reading storage uses `'read'`. Decoding JSON, deserializing properties, migrating, merging, and applying restored fields use `'parse'`. Serializing properties, encoding JSON, and writing storage use `'write'`. Removing data uses `'remove'`. Later queued saves can still run after a failure. `rehydrate()` also waits for expired-data removal when `clearOnExpire` is enabled and rejects if that removal fails.
+An active handle reports failures through `onError` and status before rejecting with the original error. `onError(error, operation, handle)` receives the handle as its third argument; with a synchronous storage a report from the first read comes before `persist()` has returned. Without `onError`, each report is one `console.error` call, in every build: its first argument is `@codebelt/classy-store [persist-failed]: <operation> "<key>"` and its second is the error. An error that `onError` throws is logged with `console.error`.
+
+What a report carries: the value that was thrown when the library did not throw it (the storage's error, the error of a `serialize`, `deserialize`, `migrate` or `merge`, or the `SyntaxError` of `JSON.parse`), and otherwise an `Error` whose message carries a code: `persist-invalid` for a record that parses and has nothing to keep, `persist-newer` for a record of a newer version, and `persist-not-plain` for a `migrate` or `merge` that returned a promise or a value that is not a plain object. The [error codes](./ERRORS.md) page describes each.
+
+`PersistOperation` identifies the failing step. Reading storage uses `'read'`. Decoding JSON, deserializing properties, migrating, merging, and applying restored fields use `'parse'`. Serializing properties, encoding JSON, and writing storage use `'write'`. Removing data uses `'remove'`. Later queued saves can still run after a failure. `rehydrate()` also waits for expired-data removal when `clearOnExpire` is enabled and rejects if that removal fails.
 
 An obsolete read superseded by a newer request, an explicit save or a clear is still ignored. Calls on a disposed handle reject; explicit queued writes cancelled by disposal also reject without invoking the adapter. Disposal errors do not invoke `onError` or publish more status.
 

@@ -257,34 +257,35 @@ snapshot (270, record 0046); an index beside live collections (339, record
 One line per commit that grows an entry. A commit cannot name its own hash,
 so the first column of both tables holds the commit's subject.
 
-| Commit                                                                                    | Entry           | Measured bytes | New budget |
-| ----------------------------------------------------------------------------------------- | --------------- | -------------: | ---------: |
-| perf: decide getters from a table per prototype, not a descriptor walk                    | `.`             |          3,768 |      3,844 |
-| fix: make a delete that removes nothing no change                                         | `.`             |          3,776 |      3,852 |
-| fix: make a definition through the store a write                                          | `.`             |          3,847 |      3,924 |
-| fix: store raw values on write, and keep a child through a freeze                         | `.`             |          3,972 |      4,052 |
-| feat(core): make a function in a field a method when it is read through the store         | `.`             |          4,161 |      4,245 |
-| fix: make the searches of a list find the object the caller holds                         | `.`             |          4,354 |      4,442 |
-| fix: treat a plain object from another realm as state                                     | `.`             |          4,419 |      4,508 |
-| perf(internal): keep isPlainObject small enough to inline                                 | `.`             |          4,421 |      4,510 |
-| fix(snapshot): keep the memo map nested getters fill, and report a snapshot getter cycle  | `.`             |          4,491 |      4,581 |
-| fix(core): use one kind of getter dependency, stamped with its node's version             | `.`             |          4,541 |      4,632 |
-| fix(getters): record a dependency on a getter that threw, on both layers                  | `.`             |          4,573 |      4,665 |
-| feat(getters): throw when a getter writes the object it is computed on, on the live store | `.`             |          4,615 |      4,708 |
-| feat(getters): throw when a snapshot getter writes `this`, in any code                    | `.`             |          4,645 |      4,738 |
-| feat(getters): count the live object as running while its snapshot getter runs            | `.`             |          4,686 |      4,780 |
-| fix(getters): track `key in this` and the keys of `this` on the live store                | `.`             |          4,785 |      4,881 |
-| feat(snapshot): carry class getters on one derived prototype per class                    | `.`             |          5,039 |      5,140 |
-| feat(snapshot): keep a cycle in a snapshot                                                | `.`             |          5,062 |      5,164 |
-| feat(snapshot): keep a cycle in a snapshot                                                | `./utils`       |          2,715 |      2,770 |
-| feat(types): keep a tuple a tuple, and give collection snapshots no mutators              | `./collections` |            755 |        771 |
-| feat(core): deliver through one queue, with a bound                                       | `.`             |          5,200 |      5,304 |
-| feat(core): guard the report of a subscriber's error, and catch a rejection               | `.`             |          5,228 |      5,333 |
-| feat(core): make a setter a transaction                                                   | `.`             |          5,247 |      5,352 |
-| feat(core): refuse a promise in batch() by its type, and an async function when it runs   | `.`             |          5,276 |      5,382 |
-| feat(collections): give reactive collections one membership rule                          | `./collections` |            790 |        806 |
-| feat(collections): answer `has()` and `get()` on a collection snapshot from an index      | `./collections` |            885 |        903 |
-| feat(persist): restore before persist() returns when the storage is synchronous           | `./utils`       |          2,720 |      2,775 |
+| Commit                                                                                           | Entry           | Measured bytes | New budget |
+| ------------------------------------------------------------------------------------------------ | --------------- | -------------: | ---------: |
+| perf: decide getters from a table per prototype, not a descriptor walk                           | `.`             |          3,768 |      3,844 |
+| fix: make a delete that removes nothing no change                                                | `.`             |          3,776 |      3,852 |
+| fix: make a definition through the store a write                                                 | `.`             |          3,847 |      3,924 |
+| fix: store raw values on write, and keep a child through a freeze                                | `.`             |          3,972 |      4,052 |
+| feat(core): make a function in a field a method when it is read through the store                | `.`             |          4,161 |      4,245 |
+| fix: make the searches of a list find the object the caller holds                                | `.`             |          4,354 |      4,442 |
+| fix: treat a plain object from another realm as state                                            | `.`             |          4,419 |      4,508 |
+| perf(internal): keep isPlainObject small enough to inline                                        | `.`             |          4,421 |      4,510 |
+| fix(snapshot): keep the memo map nested getters fill, and report a snapshot getter cycle         | `.`             |          4,491 |      4,581 |
+| fix(core): use one kind of getter dependency, stamped with its node's version                    | `.`             |          4,541 |      4,632 |
+| fix(getters): record a dependency on a getter that threw, on both layers                         | `.`             |          4,573 |      4,665 |
+| feat(getters): throw when a getter writes the object it is computed on, on the live store        | `.`             |          4,615 |      4,708 |
+| feat(getters): throw when a snapshot getter writes `this`, in any code                           | `.`             |          4,645 |      4,738 |
+| feat(getters): count the live object as running while its snapshot getter runs                   | `.`             |          4,686 |      4,780 |
+| fix(getters): track `key in this` and the keys of `this` on the live store                       | `.`             |          4,785 |      4,881 |
+| feat(snapshot): carry class getters on one derived prototype per class                           | `.`             |          5,039 |      5,140 |
+| feat(snapshot): keep a cycle in a snapshot                                                       | `.`             |          5,062 |      5,164 |
+| feat(snapshot): keep a cycle in a snapshot                                                       | `./utils`       |          2,715 |      2,770 |
+| feat(types): keep a tuple a tuple, and give collection snapshots no mutators                     | `./collections` |            755 |        771 |
+| feat(core): deliver through one queue, with a bound                                              | `.`             |          5,200 |      5,304 |
+| feat(core): guard the report of a subscriber's error, and catch a rejection                      | `.`             |          5,228 |      5,333 |
+| feat(core): make a setter a transaction                                                          | `.`             |          5,247 |      5,352 |
+| feat(core): refuse a promise in batch() by its type, and an async function when it runs          | `.`             |          5,276 |      5,382 |
+| feat(collections): give reactive collections one membership rule                                 | `./collections` |            790 |        806 |
+| feat(collections): answer `has()` and `get()` on a collection snapshot from an index             | `./collections` |            885 |        903 |
+| feat(persist): restore before persist() returns when the storage is synchronous                  | `./utils`       |          2,720 |      2,775 |
+| feat(persist): report every stored record persist cannot use, and keep what it could not restore | `./utils`       |          2,949 |      3,008 |
 
 ## Changes to the tooling
 

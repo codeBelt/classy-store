@@ -128,8 +128,16 @@ describe('utils entry point types', () => {
       syncTabs?: boolean;
       expireIn?: number;
       clearOnExpire?: boolean;
-      onError?: (error: unknown, operation: PersistOperation) => void;
+      onError?: (
+        error: unknown,
+        operation: PersistOperation,
+        handle: PersistHandle,
+      ) => void;
     }>();
+    // A callback written for two arguments still fits (decision 26).
+    expectTypeOf<
+      (error: unknown, operation: PersistOperation) => void
+    >().toExtend<NonNullable<PersistOptions<Draft>['onError']>>();
   });
 
   test('PropertyTransform serializes the readonly snapshot value of its key and deserializes to the mutable one', () => {

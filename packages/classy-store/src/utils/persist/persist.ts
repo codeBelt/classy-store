@@ -5,7 +5,7 @@ import {
   subscribe,
 } from '../../storeRuntime';
 import {cloneSnapshotValue} from '../cloneSnapshot/cloneSnapshot';
-import {findGetterDescriptor} from '../internal/internal';
+import {findGetterDescriptor, isPlainObject} from '../internal/internal';
 import {createUtilityStatus} from '../utilityStatus/utilityStatus';
 
 import type {
@@ -72,6 +72,10 @@ function resolveProperties<T extends object>(
   return result;
 }
 
+/** A version, in the option and in a record, is a finite number of 0 or more. */
+const isVersion = (value: unknown) =>
+  Number.isFinite(value) && (value as number) >= 0;
+
 // ── Main implementation ──────────────────────────────────────────────────────
 
 /**
@@ -105,17 +109,20 @@ export function persist<T extends object>(
     onError,
   } = options;
 
-  /** Route a failure through `onError` (or swallow silently if not provided). */
+  /** Route a failure through `onError`, or to the console without one. */
   function reportError(error: unknown, operation: PersistOperation): void {
     if (disposed) return;
     lastError = Object.freeze({error, operation});
     status.update(readStatus());
-    if (onError) {
-      try {
-        onError(error, operation);
-      } catch {
-        // User callback failed — nothing more we can do.
-      }
+    try {
+      if (onError) onError(error, operation, handle);
+      else
+        console.error(
+          codedMessage('persist-failed', `${operation} "${name}"`),
+          error,
+        );
+    } catch (callbackError) {
+      console.error(callbackError);
     }
   }
 
@@ -132,6 +139,12 @@ export function persist<T extends object>(
   let storageQueue: Promise<void> | undefined;
   let skipAutoSaveVersion: number | undefined;
   let clearedVersion: number | undefined;
+  // The report of a record this handle must not write over (newer, or not
+  // migrated, merged or deserialized), boxed so that any thrown value counts.
+  // While it is set, nothing is saved.
+  let blocked: [unknown] | null = null;
+  // Set by a read once the record holds data, so that a later throw blocks.
+  let keepRecord = false;
   let lastError: PersistStatus['lastError'] = null;
   const readStatus = (): PersistStatus => ({
     isHydrated: hydratedFlag,
@@ -243,6 +256,9 @@ export function persist<T extends object>(
       saveAfterRead = true;
       return;
     }
+    // The stored record is one this handle must not write over. The edit was
+    // reported when the record was read, and is not reported again.
+    if (blocked) return;
     // Background writes already report failures through status and onError.
     void writeToStorage().catch(() => {});
   }
@@ -290,35 +306,38 @@ export function persist<T extends object>(
     raw: string,
     baseline = snapshot(proxyStore) as Record<string, unknown>,
   ): boolean {
+    keepRecord = false;
     const envelope = JSON.parse(raw) as PersistEnvelope;
+    // A record that is not a record holds nothing a release could use.
+    const invalid = () => {
+      throw new Error(codedMessage('persist-invalid', name));
+    };
+    if (!isPlainObject(envelope) || !isPlainObject(envelope.state)) invalid();
 
-    if (
-      !envelope ||
-      envelope.state === null ||
-      typeof envelope.state !== 'object'
-    ) {
-      return false;
-    }
-
-    // Expiry check — skip hydration if data has expired.
-    if (
-      typeof envelope.expiresAt === 'number' &&
-      Date.now() >= envelope.expiresAt
-    ) {
+    // Expiry comes first, whatever the version. JSON stores an `expireIn` of
+    // Infinity as null; a record from before `expireIn` has none.
+    const {expiresAt} = envelope;
+    if (expiresAt != null && typeof expiresAt !== 'number') invalid();
+    if (typeof expiresAt === 'number' && Date.now() >= expiresAt) {
       expiredFlag = true;
       return true;
     }
 
     let {state} = envelope;
 
-    // Data stored under another schema version is usable only through
-    // `migrate`. Without one, the store keeps its current state. A record
-    // with no version counts as the default, version 0.
+    // A record with no version counts as version 0.
     const storedVersion =
-      typeof envelope.version === 'number' ? envelope.version : 0;
-    if (storedVersion !== version) {
+      envelope.version === undefined ? 0 : (envelope.version as unknown);
+    if (!isVersion(storedVersion)) invalid();
+    // From here on the record holds data: a failure keeps it, and blocks.
+    keepRecord = true;
+    // A newer build wrote it; this one cannot read it and must not replace it.
+    if ((storedVersion as number) > version)
+      throw new Error(codedMessage('persist-newer', name));
+    if ((storedVersion as number) < version) {
+      // A version raised with no migrate drops older records, in silence.
       if (!migrate) return false;
-      state = migrate(state, storedVersion);
+      state = plain(migrate(state, storedVersion as number));
     }
 
     const startVersion = getVersion(proxyStore);
@@ -336,9 +355,11 @@ export function persist<T extends object>(
     // live identity, including edits made while other fields are restored.
     const merged =
       typeof merge === 'function'
-        ? merge(
-            state,
-            Object.fromEntries(propKeys.map((key) => [key, current[key]])),
+        ? plain(
+            merge(
+              state,
+              Object.fromEntries(propKeys.map((key) => [key, current[key]])),
+            ),
           )
         : state;
     const pending = new Set(
@@ -388,6 +409,19 @@ export function persist<T extends object>(
     return false;
   }
 
+  /**
+   * The result of `migrate` or `merge`, refused unless it is a plain object.
+   * A thenable gets a handler, so its rejection is not left unhandled.
+   */
+  function plain(value: Record<string, unknown>): Record<string, unknown> {
+    const thenable = typeof value?.then === 'function';
+    if (thenable)
+      (value as unknown as PromiseLike<unknown>).then(undefined, () => {});
+    if (thenable || !isPlainObject(value))
+      throw new Error(codedMessage('persist-not-plain', name));
+    return value;
+  }
+
   /** Read from storage and apply to the store. */
   async function hydrateFromStorage(): Promise<void> {
     const request = ++hydrationRequest;
@@ -423,8 +457,11 @@ export function persist<T extends object>(
         try {
           expired = applyPersistedState(raw as string, baseline);
         } catch (error) {
+          // Set before the report, so that a clear() in onError unblocks.
+          blocked = keepRecord ? [error] : null;
           fail(error, 'parse');
         }
+        blocked = null;
         if (expired && clearOnExpire) {
           const removal = enqueueStorageMutation(
             () => storage.removeItem(name),
@@ -436,6 +473,7 @@ export function persist<T extends object>(
           succeeded();
         }
       } else {
+        blocked = null;
         succeeded();
       }
     } finally {
@@ -458,7 +496,11 @@ export function persist<T extends object>(
   function onStorageEvent(event: StorageEvent): void {
     if (disposed) return;
     if (event.key !== name) return;
-    if (event.newValue === null) return; // cleared
+    // The record was removed: there is nothing left to write over.
+    if (event.newValue === null) {
+      blocked = null;
+      return;
+    }
     // Delivery is asynchronous: another tab or a local save may have already
     // replaced this event's value. Do not roll the UI back to an obsolete value.
     if (event.storageArea && event.storageArea.getItem(name) !== event.newValue)
@@ -470,7 +512,9 @@ export function persist<T extends object>(
     // Suppress writes triggered by mutations from this apply, otherwise
     // tabs ping-pong storage events forever.
     try {
-      if (applyPersistedState(event.newValue) && clearOnExpire) {
+      const expired = applyPersistedState(event.newValue);
+      blocked = null;
+      if (expired && clearOnExpire) {
         void enqueueStorageMutation(
           () => storage.removeItem(name),
           'remove',
@@ -480,6 +524,7 @@ export function persist<T extends object>(
         succeeded();
       }
     } catch (error) {
+      blocked = keepRecord ? [error] : null;
       reportError(error, 'parse');
     }
   }
@@ -520,6 +565,8 @@ export function persist<T extends object>(
 
     async save() {
       assertActive();
+      // Nothing is written over a record this handle must keep.
+      if (blocked) fail(blocked[0], 'write');
       // Cancel pending debounce and write immediately.
       saveAfterRead = false;
       cancelPendingSave();
@@ -531,6 +578,8 @@ export function persist<T extends object>(
       hydrationRequest++;
       saveAfterRead = false;
       clearedVersion = getVersion(proxyStore);
+      // Storage is empty from here on, so this handle may write again.
+      blocked = null;
       cancelPendingSave();
       await enqueueStorageMutation(() => storage.removeItem(name), 'remove');
     },
