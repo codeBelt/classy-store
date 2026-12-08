@@ -60,7 +60,6 @@ export function withHistory<T extends object>(
   const history: Snapshot<T>[] = [snapshot(proxyStore)];
   let pointer = 0;
   let paused = false;
-  let restoring = 0;
   let disposed = false;
   const status = createUtilityStatus<HistoryStatus>({
     canUndo: false,
@@ -98,26 +97,22 @@ export function withHistory<T extends object>(
   function restore(target: number): void {
     const previous = pointer;
     pointer = target;
-    restoring++;
     try {
-      restoreState(proxyStore, history[pointer], false);
+      restoreState(proxyStore, history[target], false);
     } catch (error) {
       // A restore the store refuses writes nothing: the history stays put.
       pointer = previous;
       throw error;
-    } finally {
-      recordedVersion = getVersion(proxyStore);
-      // The store's batched notification for this restore runs first.
-      queueMicrotask(() => {
-        restoring--;
-      });
-      status.update(readStatus());
     }
+    // The restore is one transaction: its notification finds this revision
+    // recorded, and an edit made after it in the same tick is recorded.
+    recordedVersion = getVersion(proxyStore);
+    status.update(readStatus());
   }
 
   // Subscribe to store mutations
   const unsubscribeFromStore = subscribe(proxyStore, () => {
-    if (paused || restoring > 0 || disposed) return;
+    if (paused || disposed) return;
     // undo() may already have recorded this revision ahead of the notification.
     if (getVersion(proxyStore) === recordedVersion) return;
     record();
