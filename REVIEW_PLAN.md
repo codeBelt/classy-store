@@ -213,9 +213,15 @@ commit. Its working results are in `review/stage-4/`.
   the plan's fixed ground names all five frameworks, so step 10 keeps Solid
   unless the owner says otherwise.
 
-**Next:** T-13 (the two benchmark rows decision 1 is measured by), then
-T-14 (the rule for functions, decision 1) and T-15 (the searches, decision
-6).
+- T-13 at `2a0e127`: the rows `own.method` and `own.fn.read`, with T-14's
+  baselines in its message (Bun 132 and 18.0 ns, Node 218 and 32.9).
+- T-14 (the rule for functions, decision 1) is being built by a helper
+  agent in a throwaway worktree, on the local branch `stage4/t14-functions`,
+  from the brief `review/stage-4/briefs/t14.md`. Its work reaches this
+  branch only after the orchestrating agent has read the diff against
+  decision 1 and run every check and the landing conditions itself.
+
+**Next:** review and bring in T-14, then T-15 (the searches, decision 6).
 
 The throwaway worktrees of the step 7 fixers are in the scratchpad, on the
 branches `step7/fix-spec`, `step7/fix-records` and `step7/fix-tasks`, which
