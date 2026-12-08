@@ -2029,8 +2029,8 @@ function createShape() {
 }
 
 describe('a getter whose result depends on which keys the store has', () => {
-  // FINDING: the proxy has no `has` or `ownKeys` trap, so these getters record no dependency and never re-run.
-  it('keeps the first result of Object.keys(this), `in` and for...in after a key is added', () => {
+  // Was a finding: the proxy had no `has` or `ownKeys` trap, so these getters kept their first result. Decision 7 records both.
+  it('runs Object.keys(this), `in` and for...in again after a key is added', () => {
     const {store, runs} = createShape();
     expect([store.keys, store.hasExtra, store.forIn]).toEqual([
       ['a'],
@@ -2040,19 +2040,19 @@ describe('a getter whose result depends on which keys the store has', () => {
 
     store.extra = 2;
 
-    // The store itself answers correctly; the getters do not.
+    // The store and the getters give the same answer.
     expect(Object.keys(store)).toEqual(['a', 'extra']);
     expect('extra' in store).toBe(true);
     expect([store.keys, store.hasExtra, store.forIn]).toEqual([
-      ['a'],
-      false,
-      ['a'],
+      ['a', 'extra'],
+      true,
+      ['a', 'extra'],
     ]);
-    expect(runs).toEqual({keys: 1, hasExtra: 1, forIn: 1, entries: 0});
+    expect(runs).toEqual({keys: 2, hasExtra: 2, forIn: 2, entries: 0});
   });
 
-  // FINDING: the same getters stay stale after a key they listed is deleted.
-  it('keeps the first result of Object.keys(this), `in` and for...in after a key is deleted', () => {
+  // Was a finding: the same getters stayed stale after a key they listed was deleted.
+  it('runs Object.keys(this), `in` and for...in again after a key is deleted', () => {
     const {store, runs} = createShape();
     store.extra = 2;
     expect([store.keys, store.hasExtra, store.forIn]).toEqual([
@@ -2065,25 +2065,25 @@ describe('a getter whose result depends on which keys the store has', () => {
 
     expect(Object.keys(store)).toEqual(['a']);
     expect([store.keys, store.hasExtra, store.forIn]).toEqual([
-      ['a', 'extra'],
-      true,
-      ['a', 'extra'],
+      ['a'],
+      false,
+      ['a'],
     ]);
-    expect(runs).toEqual({keys: 1, hasExtra: 1, forIn: 1, entries: 0});
+    expect(runs).toEqual({keys: 2, hasExtra: 2, forIn: 2, entries: 0});
   });
 
-  // FINDING: Object.entries(this) reads each value, so it re-runs when a listed key goes, not when one arrives.
-  it('re-runs Object.entries(this) after a listed key is deleted, but not after a key is added', () => {
+  // Was a finding: Object.entries(this) re-ran when a listed key went, not when one arrived. The key counter covers both.
+  it('re-runs Object.entries(this) after a listed key is deleted, and after a key is added', () => {
     const {store, runs} = createShape();
     expect(store.entries).toEqual(['a']);
 
     store.extra = 2;
-    expect(store.entries).toEqual(['a']);
-    expect(runs.entries).toBe(1);
+    expect(store.entries).toEqual(['a', 'extra']);
+    expect(runs.entries).toBe(2);
 
     delete (store as {a?: number}).a;
     expect(store.entries).toEqual(['extra']);
-    expect(runs.entries).toBe(2);
+    expect(runs.entries).toBe(3);
   });
 
   it('re-runs a getter that reads a child when a key is added to or deleted from that child', () => {

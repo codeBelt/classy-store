@@ -5,6 +5,8 @@ type ParentReference = {deref(): StoreInternal | undefined};
 /** One canonical node per raw object. Each property owns one edge to a child. */
 export class StoreInternal {
   version = 0;
+  /** Moves when an own key is added or removed, or changes enumerability. */
+  keysVersion = 0;
   isStoreRoot = false;
   /** Set once the raw object has an own accessor, so an own key may be one. */
   ownAccessors?: true;

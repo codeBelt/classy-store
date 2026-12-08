@@ -165,37 +165,10 @@
     "file": "src/core/core.ts",
     "scope": "createNode > proxy > defineProperty",
     "mutator": "ConditionalExpression",
-    "original": "prop === 'length' && Array.isArray(_target)",
-    "replacement": "true",
-    "occurrence": 1,
-    "reason": "Performance only: detachTruncatedChildren() removes only the children at an index at or past the array's length, so calling it for any other definition, or for an object that is not an array, removes nothing. The check spares a scan of every child on each definition, which Object.freeze() makes once per element."
-  },
-  {
-    "file": "src/core/core.ts",
-    "scope": "createNode > proxy > defineProperty",
-    "mutator": "ConditionalExpression",
     "original": "prop === 'length'",
     "replacement": "true",
     "occurrence": 1,
-    "reason": "Performance only: detachTruncatedChildren() removes only the children at an index at or past the array's length, so calling it for any other definition, or for an object that is not an array, removes nothing. The check spares a scan of every child on each definition, which Object.freeze() makes once per element."
-  },
-  {
-    "file": "src/core/core.ts",
-    "scope": "createNode > proxy > defineProperty",
-    "mutator": "LogicalOperator",
-    "original": "prop === 'length' && Array.isArray(_target)",
-    "replacement": "prop === 'length' || Array.isArray(_target)",
-    "occurrence": 1,
-    "reason": "Performance only: detachTruncatedChildren() removes only the children at an index at or past the array's length, so calling it for any other definition, or for an object that is not an array, removes nothing. The check spares a scan of every child on each definition, which Object.freeze() makes once per element."
-  },
-  {
-    "file": "src/core/core.ts",
-    "scope": "createNode > proxy > defineProperty",
-    "mutator": "ConditionalExpression",
-    "original": "Array.isArray(_target)",
-    "replacement": "true",
-    "occurrence": 1,
-    "reason": "Performance only: detachTruncatedChildren() removes only the children at an index at or past the array's length, so calling it for any other definition, or for an object that is not an array, removes nothing. The check spares a scan of every child on each definition, which Object.freeze() makes once per element."
+    "reason": "Performance only: with the check gone, every definition on an array scans its children and moves its key counter. detachTruncatedChildren() removes only the children at an index at or past the array's length, so it removes nothing when the length did not shrink, and the extra counter move only makes a getter that lists the keys of the array run once more. The check spares a scan of every child on each definition, which Object.freeze() makes once per element."
   },
   {
     "file": "src/core/core.ts",

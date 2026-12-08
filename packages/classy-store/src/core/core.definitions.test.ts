@@ -238,6 +238,26 @@ describe('what a definition tells, and what it leaves alone', () => {
     expect(snapshot(box)).toEqual({});
   });
 
+  it('of `length` on an object that is not an array keeps a child at a higher index connected', () => {
+    const store = createClassyStore<Record<string, unknown>>({
+      length: 5,
+      3: {x: 1},
+    });
+    const child = store[3] as {x: number};
+
+    Object.defineProperty(store, 'length', {
+      value: 2,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+    const listener = watch(store);
+    child.x = 2;
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(snapshot(store)).toEqual({length: 2, 3: {x: 2}});
+  });
+
   it('hands out the new function after a method held in a field is defined anew', () => {
     const store = createClassyStore({
       greet(): string {

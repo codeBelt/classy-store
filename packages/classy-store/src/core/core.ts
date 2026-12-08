@@ -146,6 +146,12 @@ const trackerStack: {
 /** Recorded for a property that did not exist: a value like any other. */
 const MISSING = Symbol();
 
+/**
+ * The key a getter that lists the keys of its node records, with the node's
+ * `keysVersion` as the value (decision 7). No object has it as a property.
+ */
+const KEYS = Symbol();
+
 /** The version of the store node a value is, or -1 when it is not one. */
 function versionOf(value: unknown): number {
   // `WeakMap.get` answers `undefined` for a primitive.
@@ -182,6 +188,17 @@ function recordData(
   else recordDep(internal, prop, readRaw(internal.target, prop, value), -1);
 }
 
+/**
+ * Record `key in this` for the running getter as a read of the key, which
+ * also tells whether it is there. A key with a getter stays one while the
+ * entry lives: removing the getter clears the node's cache.
+ */
+function recordIn(internal: StoreInternal, prop: string | symbol): void {
+  if (!accessorHolder(internal, prop)) {
+    recordData(internal, prop, undefined, internal.childInternals.get(prop));
+  }
+}
+
 /** A data property's value, or `MISSING` when the object does not have it. */
 function readRaw(
   target: object,
@@ -216,7 +233,10 @@ function areDepsValid(internal: StoreInternal, deps: DepEntry[]): boolean {
         current = child.proxy;
         version = child.version;
       } else {
-        current = readRaw(internal.target, dep.prop);
+        current =
+          dep.prop === KEYS
+            ? internal.keysVersion
+            : readRaw(internal.target, dep.prop);
       }
     }
     if (!Object.is(current, dep.value) || version !== dep.version) return false;
@@ -702,8 +722,9 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
       }
       const oldValue = Reflect.get(_target, prop);
       const previousChild = internal.childInternals.get(prop);
+      const had = Object.hasOwn(_target, prop);
       if (
-        Object.hasOwn(_target, prop) &&
+        had &&
         (Object.is(oldValue, value) ||
           // An older raw graph can hold the proxy where the value is raw.
           (previousChild !== undefined && previousChild.target === value))
@@ -722,6 +743,8 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
         detachTruncatedChildren(internal, (_target as unknown[]).length);
       }
       if (!written && !truncated) return false;
+      // A key was added, or removed past a shorter length.
+      if (!had || truncated) internal.keysVersion++;
 
       // Keep the old child connected when a property rejects the write.
       if (written) {
@@ -853,6 +876,10 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
       // A length defined on an array removes the elements past it, as a write.
       if (prop === 'length' && Array.isArray(_target)) {
         detachTruncatedChildren(internal, _target.length);
+        internal.keysVersion++;
+      }
+      if (!before || before.enumerable !== own.enumerable) {
+        internal.keysVersion++;
       }
       // A getter that read the accessor this replaces would not see it change.
       if (before && !('value' in before)) internal.computedCache.clear();
@@ -868,6 +895,20 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
       return true;
     },
 
+    // `key in this` and the keys of `this` are recorded for a getter of this
+    // node; otherwise both answer what the raw object answers.
+    has(_target, prop) {
+      if (trackerStack.length) recordIn(internal, prop);
+      return prop in _target;
+    },
+
+    ownKeys(_target) {
+      if (trackerStack.length) {
+        recordDep(internal, KEYS, internal.keysVersion, -1);
+      }
+      return Reflect.ownKeys(_target);
+    },
+
     deleteProperty(_target, prop) {
       if (trackerStack.length) refuseGetterWrite(internal, prop);
       // Deleting a key that is not there removes nothing: no change.
@@ -880,6 +921,7 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
       if (deleted) {
         // A getter that read the accessor would not see it go.
         if (wasAccessor) internal.computedCache.clear();
+        internal.keysVersion++;
         internal.detach(prop);
         notifyMutation(internal);
       }

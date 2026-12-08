@@ -96,7 +96,8 @@ warning for some of them can arrive in a later 1.x release.
   is not frozen, and the change is not seen. Return a new value instead.
 - A named property on an array, such as `list.label = 'x'`. It stays on the
   live array and is left out of every snapshot.
-- An own-property check inside a getter, such as `Object.hasOwn(this, key)`.
-  It is not tracked, so the getter does not see a key that is added later.
-  Use `key in this`.
+- An own-property check inside a getter: `Object.hasOwn(this, key)`,
+  `this.hasOwnProperty(key)` or `Object.getOwnPropertyDescriptor(this, key)`.
+  It is not tracked, so the getter does not see a key that is added or
+  deleted later. Use `key in this`.
 - A prototype changed after its first read through a store.

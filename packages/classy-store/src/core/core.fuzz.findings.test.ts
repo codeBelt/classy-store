@@ -126,8 +126,8 @@ describe('core — findings of the differential test', () => {
       expect(frozen.view).toBe(frozen.view);
     });
 
-    // FINDING: a live getter that asks which keys `this` has (`Object.keys(this)`, `key in this`) is never recomputed, so it is stale once a key is added or deleted. Expected: 1 key and no `b` after the delete, which is what a store that first reads the getter after the delete answers.
-    test('a live getter that asks for the keys of `this` is stale after a delete', () => {
+    // Was a finding: a live getter that asked which keys `this` has (`Object.keys(this)`, `key in this`) was never recomputed, so it was stale once a key was added or deleted. Decision 7 records both, so it answers what a store that first reads the getter after the delete answers.
+    test('a live getter that asks for the keys of `this` is current after a delete', () => {
       class Bag {
         a = 1;
         b?: number = 2;
@@ -147,8 +147,8 @@ describe('core — findings of the differential test', () => {
       delete store.b;
 
       expect(Object.keys(store)).toEqual(['a']);
-      expect(store.count).toBe(2);
-      expect(store.hasB).toBe(true);
+      expect(store.count).toBe(1);
+      expect(store.hasB).toBe(false);
 
       const readLate = createClassyStore(new Bag());
       delete readLate.b;

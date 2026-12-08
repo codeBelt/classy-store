@@ -40,11 +40,6 @@ const FIRST_SEED = setting('FUZZ_FIRST_SEED', 1);
 /** Ordinary subscribers are told on a microtask: let it run before asserting. */
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-// Was a finding: "a live getter that reads a property which does not exist is
-// recomputed on every read". Decision 10 records a missing property as a
-// value, so the run expects the cached result in that case too.
-const A_MISSING_PROPERTY_DEFEATS_THE_LIVE_GETTER_CACHE = false;
-
 /** Deterministic PRNG (mulberry32), so a failure names a seed that replays. */
 function random(seed: number): () => number {
   let state = seed >>> 0;
@@ -75,8 +70,9 @@ function makeBox(fields: BoxFields): Box {
 }
 
 // Every getter reads through `this.something`. A getter that asks `key in this`
-// or `Object.keys(this)` is a FINDING of its own, pinned in
-// core.fuzz.findings.test.ts, and is left out of the run.
+// or `Object.keys(this)` is left out of the run: on the live store it is
+// covered by core.keyTraps.test.ts, and on a snapshot it is a FINDING of its
+// own, pinned in core.fuzz.findings.test.ts.
 class Root {
   a: Row[] = [];
   b: Row[] = [];
@@ -1018,18 +1014,18 @@ async function runSeed(
    * A getter that builds an object returns the cached object as long as nothing
    * it reads has changed, and a new one once something has.
    */
+  // A getter that reads a missing property is memoized like any other
+  // (decision 10), so every getter keeps its result while its inputs stay.
   const checkMemo = (
     name: string,
     result: unknown,
     inputs: unknown[],
-    uncached: boolean,
     problems: string[],
   ) => {
     const before = lastResults.get(name);
     lastResults.set(name, {result, inputs});
     if (!before) return;
     const unchanged =
-      !uncached &&
       inputs.length === before.inputs.length &&
       inputs.every((value, index) => Object.is(value, before.inputs[index]));
     if (unchanged && result !== before.result) {
@@ -1061,7 +1057,6 @@ async function runSeed(
       `${side} getter evenIds`,
       results.get('evenIds'),
       input(mirror, 'a', writes),
-      false,
       problems,
     );
     checkMemo(
@@ -1072,9 +1067,6 @@ async function runSeed(
         ...input(mirror, 'n', writes),
         ...input(mirror, 'tags', writes),
       ],
-      side === 'live' &&
-        A_MISSING_PROPERTY_DEFEATS_THE_LIVE_GETTER_CACHE &&
-        !Object.hasOwn(mirror, 'slot'),
       problems,
     );
   };
