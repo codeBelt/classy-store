@@ -105,7 +105,7 @@ agents run on Opus 5.5 at medium effort (ground rule "Models").
 
 ## Where stage 4 stands
 
-Updated 2026-11-25. Stage 4 follows `review/stage-4-tasks.md`, one task per
+Updated 2026-12-07. Stage 4 follows `review/stage-4-tasks.md`, one task per
 commit. Its working results are in `review/stage-4/`.
 
 **Done:**
@@ -215,13 +215,29 @@ commit. Its working results are in `review/stage-4/`.
 
 - T-13 at `2a0e127`: the rows `own.method` and `own.fn.read`, with T-14's
   baselines in its message (Bun 132 and 18.0 ns, Node 218 and 32.9).
-- T-14 (the rule for functions, decision 1) is being built by a helper
-  agent in a throwaway worktree, on the local branch `stage4/t14-functions`,
-  from the brief `review/stage-4/briefs/t14.md`. Its work reaches this
-  branch only after the orchestrating agent has read the diff against
-  decision 1 and run every check and the landing conditions itself.
+- T-14 at `6ccbe33`: the rule for functions. A helper agent built it in a
+  throwaway worktree from `review/stage-4/briefs/t14.md`. The review kept
+  its work and changed two things: `accessorHolder()` tells an own key by
+  what it returns (the helper's module variable cost every field read on
+  Bun about 0.5 ns), and a method is bound to its node's proxy, not to the
+  receiver of its first read. Decision 1 changed in one place, recorded in
+  the decision, the spec and the task: the short path asks whether the raw
+  object is frozen, not whether it is extensible, because with the
+  extensible test `own.fn.read` missed its limit on Node. The two differ
+  only behind the store, which is unspecified. The main entry is 4,161
+  bytes (189 over the 3,972 before, against an estimate of 228), budget
+  4,245; against decision 4's estimates it now runs 16 bytes under for the
+  decisions done so far.
+- How T-14's timing conditions were judged: against the commit before, run
+  in the same session in three alternating rounds. On T-13's recorded Node
+  figure for `own.method` (218) the change reads +11%, but the commit
+  before itself read 227 to 234 that day; against it the change is +4%. A
+  later task with a fixed limit is judged the same way, and its message
+  gives both figures.
+- The 1.0 changeset had no lines for T-08 to T-12. They are added with
+  T-14's line in the commit after it.
 
-**Next:** review and bring in T-14, then T-15 (the searches, decision 6).
+**Next:** T-15 (the searches, decision 6).
 
 The throwaway worktrees of the step 7 fixers are in the scratchpad, on the
 branches `step7/fix-spec`, `step7/fix-records` and `step7/fix-tasks`, which
