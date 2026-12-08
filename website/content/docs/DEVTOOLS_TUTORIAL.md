@@ -54,7 +54,7 @@ import {devtools} from '@codebelt/classy-store/utils';
 const connection = devtools(counterStore, {name: 'CounterStore'});
 ```
 
-Open the Redux DevTools panel in your browser. Select `CounterStore` to inspect the initial snapshot, including `count: 0`, `step: 1`, and the computed `doubled` getter.
+Open the Redux DevTools panel in your browser. Select `CounterStore` to inspect the initial snapshot, `count: 0` and `step: 1`. The panel shows the data fields only, not computed values such as the `doubled` getter: a snapshot carries class getters on its prototype, and the panel serialises its own keys.
 
 ### 3. Mutate and observe
 

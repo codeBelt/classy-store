@@ -482,7 +482,7 @@ describe('snapshot()', () => {
       expect(keys).not.toContain('increment');
     });
 
-    it('exposes class getters as enumerable own properties', () => {
+    it('carries class getters on its prototype, and lists, spreads and serialises the data only', () => {
       class Cart {
         prices = [2, 3];
         get total() {
@@ -491,12 +491,12 @@ describe('snapshot()', () => {
       }
       const snap = snapshot(createClassyStore(new Cart()));
 
-      expect(Object.keys(snap).sort()).toEqual(['prices', 'total']);
-      expect({...snap}).toEqual({prices: [2, 3], total: 5});
+      expect(Object.keys(snap).sort()).toEqual(['prices']);
+      expect({...snap} as object).toEqual({prices: [2, 3]});
       expect(JSON.parse(JSON.stringify(snap))).toEqual({
         prices: [2, 3],
-        total: 5,
       });
+      expect(snap.total).toBe(5);
     });
 
     it('keeps an own getter as enumerable as it was declared', () => {

@@ -258,6 +258,7 @@ so the first column of both tables holds the commit's subject.
 | feat(getters): throw when a snapshot getter writes `this`, in any code                    | `.`   |          4,645 |      4,738 |
 | feat(getters): count the live object as running while its snapshot getter runs            | `.`   |          4,686 |      4,780 |
 | fix(getters): track `key in this` and the keys of `this` on the live store                | `.`   |          4,785 |      4,881 |
+| feat(snapshot): carry class getters on one derived prototype per class                    | `.`   |          5,039 |      5,140 |
 
 ## Changes to the tooling
 

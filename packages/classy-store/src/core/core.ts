@@ -97,6 +97,12 @@ export function registerSnapshot(snap: object, target: object): void {
   snapshotSources.set(snap, target);
 }
 
+/** @internal The live node a frozen snapshot was taken from, if it is one. */
+export function snapshotNode(snap: object): StoreInternal | undefined {
+  // `WeakMap.get` answers `undefined` for a key that is not an object.
+  return targetNodes.get(snapshotSources.get(snap) as object);
+}
+
 /** @internal Record a render-tracking proxy created over a snapshot. */
 export function registerTrackingProxy(proxy: object, snap: object): void {
   trackedSnapshots.set(proxy, snap);

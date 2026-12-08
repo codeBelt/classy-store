@@ -755,7 +755,7 @@ describe('assigning __proto__ or calling Object.setPrototypeOf on a store', () =
     expect(store.label).toBe('after 3');
     const snap = snapshot(store);
     expect(snap).toBeInstanceOf(After);
-    expect(Object.keys(snap)).toEqual(['count', 'label', 'onlyAfter']);
+    expect(Object.keys(snap)).toEqual(['count']);
     expect(snap.label).toBe('after 3');
   });
 
@@ -1274,7 +1274,7 @@ describe('what reflection on a store hands out for a nested object', () => {
     );
   });
 
-  it('structuredClone of a snapshot is a plain, unfrozen copy with getter results as data and no class', () => {
+  it('structuredClone of a snapshot is a plain, unfrozen copy of the data, with no getter results and no class', () => {
     class Model {
       count = 1;
       nested = {n: 1};
@@ -1287,8 +1287,8 @@ describe('what reflection on a store hands out for a nested object', () => {
 
     const clone = structuredClone(snapshot(store));
 
-    expect(clone).toEqual({count: 1, nested: {n: 1}, double: 2});
-    expect(Object.getOwnPropertyDescriptor(clone, 'double')?.value).toBe(2);
+    expect(clone as object).toEqual({count: 1, nested: {n: 1}});
+    expect(Object.getOwnPropertyDescriptor(clone, 'double')).toBeUndefined();
     expect(clone).not.toBeInstanceOf(Model);
     expect(Object.isFrozen(clone)).toBe(false);
     expect(Object.isFrozen(clone.nested)).toBe(false);

@@ -13,4 +13,8 @@ export {
   unwrap,
 } from './core/core';
 export {hydrationSnapshots} from './frameworks/react/utils/hydrationSnapshots/hydrationSnapshots';
-export {originalSnapshotAccessor, snapshot} from './snapshot/snapshot';
+export {
+  originalSnapshotAccessor,
+  originalSnapshotPrototype,
+  snapshot,
+} from './snapshot/snapshot';

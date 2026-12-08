@@ -6,6 +6,8 @@ import {
   getterCycleError,
   leaveSnapshotGetter,
   registerSnapshot,
+  snapshotNode,
+  unwrap,
 } from '../core/core';
 import type {StoreInternal} from '../core/ownership';
 import type {Snapshot} from '../types';
@@ -28,15 +30,98 @@ const snapshotGetterCache = new WeakMap<
   Map<string | symbol, unknown>
 >();
 
-// A mutable restore needs the user's own descriptor, or the inherited getter
-// already present on the clone's prototype.
-const originalAccessors = new WeakMap<
-  () => unknown,
-  PropertyDescriptor | null
->();
+// A mutable restore needs the user's own descriptor back.
+const originalAccessors = new WeakMap<() => unknown, PropertyDescriptor>();
 
 export function originalSnapshotAccessor(getter: (() => unknown) | undefined) {
   return originalAccessors.get(getter as () => unknown);
+}
+
+// ── Class getters, on one derived prototype per class ─────────────────────────
+
+/**
+ * Class prototype → the object its snapshots are created from: one that
+ * inherits from the class prototype and carries a memoizing accessor for each
+ * getter of the class and its parents (decision 43), or the class prototype
+ * itself when the class has no getter.
+ */
+const snapshotPrototypes = new WeakMap<object, object>();
+
+/** Derived object → the class prototype it was made for. */
+const classPrototypes = new WeakMap<object, object>();
+
+/** The class prototype behind a snapshot's prototype, for a mutable restore. */
+export function originalSnapshotPrototype(proto: object | null): object | null {
+  return classPrototypes.get(proto as object) ?? proto;
+}
+
+/** The prototype a snapshot of an object with the prototype `proto` gets. */
+function snapshotPrototype(proto: object | null): object | null {
+  if (!proto || proto === Object.prototype) return proto;
+  return snapshotPrototypes.get(proto) ?? deriveSnapshotPrototype(proto);
+}
+
+/**
+ * Make, once per class, the object its snapshots inherit from. The walk stops
+ * before the root of the chain, `Object.prototype` of any realm, whose only
+ * accessor is `__proto__`. The nearest definition of a key wins, as it does in
+ * a property lookup; a setter with no getter is left to the class.
+ */
+function deriveSnapshotPrototype(proto: object): object {
+  const derived = Object.create(proto) as object;
+  const seen = new Set<string | symbol>();
+  let result = proto;
+  for (
+    let owner = proto;
+    Object.getPrototypeOf(owner) !== null;
+    owner = Object.getPrototypeOf(owner)
+  ) {
+    for (const key of Reflect.ownKeys(owner)) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const descriptor = Object.getOwnPropertyDescriptor(
+        owner,
+        key,
+      ) as PropertyDescriptor;
+      if (!descriptor.get) continue;
+      // Ask the class at each run, so a getter redefined on the class later
+      // is the one that runs.
+      function run(this: object): unknown {
+        return Reflect.get(proto, key, this);
+      }
+      Object.defineProperty(derived, key, {
+        get(this: object): unknown {
+          return readSnapshotGetter(this, key, run);
+        },
+        enumerable: descriptor.enumerable,
+      });
+      result = derived;
+    }
+  }
+  classPrototypes.set(derived, proto);
+  snapshotPrototypes.set(proto, result);
+  return result;
+}
+
+/**
+ * Read a memoized getter of a snapshot. The accessor is shared, so the
+ * snapshot and its live node are found from `this` at each run. A tracked read
+ * in a React component runs it on proxy-compare's copy of the snapshot, which
+ * is registered as standing for it, so the two reads share one result. On an
+ * object that is not a snapshot the getter runs as written.
+ */
+function readSnapshotGetter(
+  self: object,
+  key: string | symbol,
+  getterFn: () => unknown,
+): unknown {
+  const cache = snapshotGetterCache.get(self);
+  if (cache?.has(key)) return cache.get(key);
+  const snap = unwrap(self);
+  const internal = snapshotNode(snap);
+  return internal
+    ? evaluateSnapshotGetter(snap, internal, key, getterFn)
+    : getterFn.call(self);
 }
 
 // ── Cross-snapshot getter memoization ─────────────────────────────────────────
@@ -80,16 +165,39 @@ function refuseWrite(_target: object, prop: string | symbol): never {
 /** Recorded for a getter that threw: no read gives it. */
 const THREW = Symbol();
 
+/** Recorded for a property the snapshot does not have. */
+const MISSING = Symbol();
+
+/** The key a getter that lists the keys of `this` records, with the keys. */
+const KEYS = Symbol();
+
+/** What a read of `prop` gives, or `MISSING` when the snapshot has no such key. */
+function readSnapshotValue(snap: object, prop: string | symbol): unknown {
+  return prop in snap ? Reflect.get(snap, prop, snap) : MISSING;
+}
+
+/** The own keys of `snap`, as the array `before` when they are the same. */
+function keysSince(snap: object, before: unknown): unknown {
+  const keys = Reflect.ownKeys(snap);
+  const old = before as (string | symbol)[];
+  return keys.length === old.length &&
+    keys.every((key, index) => key === old[index])
+    ? before
+    : keys;
+}
+
 /** The snapshot getters being evaluated, innermost last, to report a cycle. */
 const runningGetters: {snap: object; prop: string | symbol}[] = [];
 
 /**
  * Run a getter against the snapshot with dependency tracking.
  *
- * Creates a lightweight Proxy that intercepts `this.prop` reads and records
- * which properties (and their values/references) the getter accessed. The
- * Proxy delegates to the real frozen snapshot for actual values, so getters
- * that read other getters trigger the memoized getter chain correctly.
+ * `this` is a Proxy over the frozen snapshot that records what the getter
+ * read: each property's value, `MISSING` for one the snapshot lacks, and the
+ * key list for a getter that lists the keys. An operation without a trap
+ * (`instanceof`, a descriptor read) answers for the snapshot itself. Reads go
+ * to the snapshot with itself as the receiver, so getters that read other
+ * getters trigger the memoized getter chain correctly.
  */
 function computeWithTracking(
   snap: object,
@@ -98,35 +206,52 @@ function computeWithTracking(
 ): {deps: GetterDep[]; result: unknown} {
   const deps: GetterDep[] = [];
   const readProps = new Set<string | symbol>();
+  const record = (prop: string | symbol, value: unknown) => {
+    if (!readProps.has(prop)) {
+      readProps.add(prop);
+      deps.push({prop, value});
+    }
+  };
 
-  // Use an empty non-frozen target — we delegate everything to `snap`.
   const handler: ProxyHandler<object> = {
-    get(_dummyTarget, prop, _receiver) {
-      // Delegate to the real snapshot (receiver = snap so installed getters
-      // run with `this = snap`, triggering their own memoization chain). A
-      // getter that throws is recorded too, as a value no read gives, so a
+    get(_snap, prop) {
+      // A getter that throws is recorded too, as a value no read gives, so a
       // getter that caught the error runs again on the next snapshot.
       let value: unknown = THREW;
       try {
-        value = Reflect.get(snap, prop, snap);
-        return value;
+        value = readSnapshotValue(snap, prop);
       } finally {
-        if (!readProps.has(prop)) {
-          readProps.add(prop);
-          deps.push({prop, value});
-        }
+        record(prop, value);
       }
+      return value === MISSING ? undefined : value;
+    },
+    has(_snap, prop) {
+      // `key in this` is recorded as a read of a data key, which also says
+      // whether it is there. A key with a getter stays one.
+      const own = Object.getOwnPropertyDescriptor(snap, prop);
+      const present = prop in snap;
+      if (own ? 'value' in own : !present) {
+        record(prop, own ? own.value : MISSING);
+      }
+      return present;
+    },
+    ownKeys() {
+      const keys = Reflect.ownKeys(snap);
+      record(KEYS, keys);
+      return keys;
     },
     set: refuseWrite,
     defineProperty: refuseWrite,
     deleteProperty: refuseWrite,
   };
 
-  const tracked = new Proxy({}, handler);
+  const tracked = new Proxy(snap, handler);
   // The live node counts as having a getter running while the body runs.
   enterSnapshotGetter(internal);
   try {
-    return {deps, result: getterFn.call(tracked)};
+    const result = getterFn.call(tracked);
+    // A getter that returns `this` returns the snapshot, not the tracker.
+    return {deps, result: result === tracked ? snap : result};
   } finally {
     leaveSnapshotGetter();
   }
@@ -143,7 +268,10 @@ function areMemoizedDepsValid(currentSnap: object, deps: GetterDep[]): boolean {
   for (const dep of deps) {
     let currentValue: unknown;
     try {
-      currentValue = Reflect.get(currentSnap, dep.prop, currentSnap);
+      currentValue =
+        dep.prop === KEYS
+          ? keysSince(currentSnap, dep.value)
+          : readSnapshotValue(currentSnap, dep.prop);
     } catch {
       // A getter that throws now counts as changed.
       return false;
@@ -245,32 +373,24 @@ function snapshotValue(
     : value;
 }
 
-/** Install the nearest accessor for each key without invoking user code. */
-function installMemoizedGetters(snap: object, internal: StoreInternal): void {
-  const target = internal.target;
-  const seen = new Set<string | symbol>();
-  let proto: object | null = target;
-  while (proto && proto !== Object.prototype) {
-    for (const key of Reflect.ownKeys(proto)) {
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const descriptor = Object.getOwnPropertyDescriptor(proto, key);
-      if (!descriptor || 'value' in descriptor) continue;
-      const getter = descriptor.get;
-      function memoizedGetter(this: object) {
-        return getter
-          ? evaluateSnapshotGetter(this, internal, key, getter)
-          : undefined;
-      }
-      const own = proto === target;
-      originalAccessors.set(memoizedGetter, own ? descriptor : null);
-      Object.defineProperty(snap, key, {
-        get: memoizedGetter,
-        enumerable: own ? descriptor.enumerable : true,
-      });
-    }
-    proto = Object.getPrototypeOf(proto);
+/**
+ * Install an own accessor of the object, from an object literal, as a
+ * memoizing own accessor of the snapshot, without invoking user code.
+ */
+function installOwnGetter(
+  snap: object,
+  key: string | symbol,
+  descriptor: PropertyDescriptor,
+): void {
+  const getter = descriptor.get;
+  function memoizedGetter(this: object) {
+    return getter ? readSnapshotGetter(this, key, getter) : undefined;
   }
+  originalAccessors.set(memoizedGetter, descriptor);
+  Object.defineProperty(snap, key, {
+    get: memoizedGetter,
+    enumerable: descriptor.enumerable,
+  });
 }
 
 /**
@@ -282,8 +402,9 @@ function installMemoizedGetters(snap: object, internal: StoreInternal): void {
  * return the same cached reference, achieving structural sharing -- the key
  * to efficient `Object.is` equality in selectors.
  *
- * For class instances, the prototype chain is preserved and class getters
- * are installed as lazy-memoizing accessors via `installMemoizedGetters`.
+ * A class instance's snapshot is created from the derived prototype of its
+ * class, which carries the class getters; an own accessor of the object is
+ * installed in the place the object lists it.
  */
 function createSnapshotRecursive<T extends object>(
   target: T,
@@ -313,20 +434,20 @@ function createSnapshotRecursive<T extends object>(
         : value,
     );
   } else {
-    // Preserve the prototype chain and install memoized getters on the snapshot.
-    snap = Object.create(Object.getPrototypeOf(target));
+    snap = Object.create(snapshotPrototype(Object.getPrototypeOf(target)));
     for (const key of Reflect.ownKeys(target)) {
       const desc = Object.getOwnPropertyDescriptor(target, key);
-      if (!desc || !('value' in desc)) continue;
-      // Assignment can call an inherited setter (including Object.prototype.__proto__).
-      Object.defineProperty(snap, key, {
-        value: snapshotValue(desc.value, internal, key, inProgress),
-        enumerable: desc.enumerable,
-      });
+      if (!desc) continue;
+      if ('value' in desc) {
+        // Assignment can call an inherited setter (including Object.prototype.__proto__).
+        Object.defineProperty(snap, key, {
+          value: snapshotValue(desc.value, internal, key, inProgress),
+          enumerable: desc.enumerable,
+        });
+      } else {
+        installOwnGetter(snap, key, desc);
+      }
     }
-
-    // Install lazy-memoizing getters with cross-snapshot caching.
-    installMemoizedGetters(snap as Record<string | symbol, unknown>, internal);
   }
 
   markSnapshotForTracking(snap);

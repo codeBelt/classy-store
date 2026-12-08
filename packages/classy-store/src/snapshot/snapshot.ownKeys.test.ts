@@ -7,8 +7,8 @@ import {createClassyStore, snapshot} from '../index';
 // behaviour that looks like a surprise; it is pinned all the same.
 
 describe('the own keys of a snapshot', () => {
-  // FINDING: a snapshot lists every data field before any getter, so its key order differs from the store's when a getter is declared first.
-  it('list a getter declared before a data field after that field', () => {
+  // Was a finding: a snapshot listed every data field before any getter, so its key order differed from the store's when a getter was declared first. Decision 43 installs an own getter in the place the store lists it.
+  it('list a getter declared before a data field where the store lists it', () => {
     const store = createClassyStore({
       get double(): number {
         return this.count * 2;
@@ -17,8 +17,8 @@ describe('the own keys of a snapshot', () => {
     });
 
     expect(Object.keys(store)).toEqual(['double', 'count']);
-    expect(Object.keys(snapshot(store))).toEqual(['count', 'double']);
-    expect(JSON.stringify(snapshot(store))).toBe('{"count":1,"double":2}');
+    expect(Object.keys(snapshot(store))).toEqual(['double', 'count']);
+    expect(JSON.stringify(snapshot(store))).toBe('{"double":2,"count":1}');
   });
 });
 

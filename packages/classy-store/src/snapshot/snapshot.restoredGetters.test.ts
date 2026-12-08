@@ -3,9 +3,9 @@ import {createClassyStore, PROXYABLE, snapshot} from '../index';
 import {withHistory} from '../utils/index';
 
 // Undo rebuilds a changed branch of the store from a recorded snapshot. A
-// snapshot carries each getter as an own property, so the rebuild has to tell
-// a getter the object declared itself from one its class provides: the first
-// is put back on the object, the second is left to the class.
+// snapshot carries a getter the object declared itself as an own property,
+// and its class's getters on a prototype derived from the class (decision
+// 43): the first is put back on the object, the second is left to the class.
 
 /** Let the microtask that serves ordinary (batched) subscribers run. */
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -21,7 +21,7 @@ class Cart {
 }
 
 describe('a nested object rebuilt by undo', () => {
-  it('still takes a class getter from its class, and lists it in a snapshot as before', async () => {
+  it('still takes a class getter from its class, and lists only the data in a snapshot, as before', async () => {
     const store = createClassyStore({cart: new Cart()});
     const history = withHistory(store);
     const before = Object.keys(snapshot(store).cart);
@@ -32,8 +32,8 @@ describe('a nested object rebuilt by undo', () => {
     await flush();
     history.dispose();
 
-    expect(before).toEqual(['prices', 'total']);
-    expect(Object.keys(snapshot(store).cart)).toEqual(['prices', 'total']);
+    expect(before).toEqual(['prices']);
+    expect(Object.keys(snapshot(store).cart)).toEqual(['prices']);
     expect(Object.hasOwn(store.cart, 'total')).toBe(false);
     expect(store.cart.total).toBe(5);
     expect(snapshot(store).cart.total).toBe(5);

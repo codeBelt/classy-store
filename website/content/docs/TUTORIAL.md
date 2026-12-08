@@ -624,7 +624,7 @@ A class that uses an arrow-function field writes to the raw object, and no subsc
 
 ### Keep computed getters pure
 
-Compute getters from explicit store property reads. Changes to `Date.now()`, random values, or external variables do not invalidate a cached getter. In-place mutation of opaque values does not invalidate it either. If time affects a computed value, store a timestamp and update that field explicitly. A getter must not write to the store it reads: a write to its own object while it runs, such as `this.cache ??= …` or a call to a method that writes `this`, throws a `TypeError` with the code [`getter-write`](./ERRORS.md#getter-write). The getter's own memoization is the cache. A getter records only what it reads from its own object, so one that reads another store or a static field is not recomputed when that changes; hold the other store as a field and read it through `this`. In a snapshot getter, `Object.keys(this)` can return an empty array on the first read, and `key in this` can miss a field. The getter receiver tracks direct property reads. For dynamic keys, put the fields in a plain record and read that record explicitly:
+Compute getters from explicit store property reads. Changes to `Date.now()`, random values, or external variables do not invalidate a cached getter. In-place mutation of opaque values does not invalidate it either. If time affects a computed value, store a timestamp and update that field explicitly. A getter must not write to the store it reads: a write to its own object while it runs, such as `this.cache ??= …` or a call to a method that writes `this`, throws a `TypeError` with the code [`getter-write`](./ERRORS.md#getter-write). The getter's own memoization is the cache. A getter records only what it reads from its own object, so one that reads another store or a static field is not recomputed when that changes; hold the other store as a field and read it through `this`. A getter that asks `key in this` or lists the keys of `this` runs again when a key is added or deleted; an own-property check such as `Object.hasOwn(this, key)` is not tracked, so use `in`. For dynamic keys, put the fields in a plain record and read that record explicitly:
 
 ```ts
 class FormStore {
@@ -688,7 +688,7 @@ Nested native `Date`, `RegExp`, `Map`, and `Set` values, arbitrary nested class 
 
 ### Reactive nested classes
 
-A class of your own can opt into the same deep reactivity as plain objects by declaring `static [PROXYABLE] = true`. Its instances are then proxied wherever they appear in a store, their getters are memoized, and their snapshots keep the class prototype:
+A class of your own can opt into the same deep reactivity as plain objects by declaring `static [PROXYABLE] = true`. Its instances are then proxied wherever they appear in a store, their getters are memoized, and their snapshots are instances of the class:
 
 ```ts
 import {createClassyStore, PROXYABLE} from '@codebelt/classy-store';
@@ -722,9 +722,13 @@ todoStore.selected.done = true; // TypeError: the snapshot is read-only
 
 To keep a reference that follows later edits, store the live object or its id instead: `todoStore.selected = todoStore.todos[0]`. To start an independent editable copy, clone the snapshot first, for example with `structuredClone(row)` for plain data.
 
-### Getters appear as own fields on snapshots
+### Snapshots carry data, getters stay on the class
 
-On a snapshot, every getter of the class is installed as an enumerable own accessor, so `Object.keys(snapshot)`, object spread and `JSON.stringify(snapshot)` include computed values. The live store lists only its data fields. Pick the data fields explicitly when you need only stored state.
+A snapshot lists the data fields its store lists, and no more. The getters of a class are not own keys of a snapshot: each snapshot is an instance of the class, created from one object per class that inherits from the class prototype and carries a memoized accessor for each getter. So `snap.total` reads the computed value, while `Object.keys(snapshot)`, object spread, `JSON.stringify(snapshot)` and `structuredClone(snapshot)` carry the data only, as they do for the live store. Name a computed value when you need it in a copy: `{...snap, total: snap.total}`. TypeScript does not catch this: `{...snap}.total` type-checks and is `undefined`, as it is for any class instance.
+
+A getter of an object literal, `{count: 1, get double() {…}}`, is an own key of the store, and stays an own accessor of the snapshot, listed where the store lists it, so a spread and `JSON.stringify` carry its value.
+
+`snapshot instanceof Class` and `snapshot.constructor` give the class; `Object.getPrototypeOf(snapshot)` is the derived object, not `Class.prototype`, for a class with a getter. Inside a snapshot getter, `this` has the store's keys and is an instance of the class.
 
 ### Set-then-revert and loop updates
 

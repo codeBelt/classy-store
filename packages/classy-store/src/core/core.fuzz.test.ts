@@ -71,8 +71,8 @@ function makeBox(fields: BoxFields): Box {
 
 // Every getter reads through `this.something`. A getter that asks `key in this`
 // or `Object.keys(this)` is left out of the run: on the live store it is
-// covered by core.keyTraps.test.ts, and on a snapshot it is a FINDING of its
-// own, pinned in core.fuzz.findings.test.ts.
+// covered by core.keyTraps.test.ts, and on a snapshot by
+// snapshot.classGetters.test.ts.
 class Root {
   a: Row[] = [];
   b: Row[] = [];

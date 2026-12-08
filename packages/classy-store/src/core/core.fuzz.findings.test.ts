@@ -156,8 +156,8 @@ describe('core — findings of the differential test', () => {
       expect(readLate.hasB).toBe(false);
     });
 
-    // FINDING: a snapshot getter that asks which keys `this` has sees none at all: `Object.keys(this)` is empty and `key in this` is false. Expected: what the live getter answers, 2 and true here.
-    test('a snapshot getter that asks for the keys of `this` sees no keys', () => {
+    // Was a finding: a snapshot getter that asked which keys `this` has saw none at all: `Object.keys(this)` was empty and `key in this` false. Decision 43 runs it on a tracker over the frozen snapshot, so it answers what the live getter answers.
+    test('a snapshot getter that asks for the keys of `this` sees the keys the store has', () => {
       class Bag {
         a = 1;
         b?: number = 2;
@@ -176,8 +176,8 @@ describe('core — findings of the differential test', () => {
       expect(store.count).toBe(2);
       expect(store.hasB).toBe(true);
       expect('b' in frozen).toBe(true);
-      expect(frozen.count).toBe(0);
-      expect(frozen.hasB).toBe(false);
+      expect(frozen.count).toBe(2);
+      expect(frozen.hasB).toBe(true);
     });
   });
 

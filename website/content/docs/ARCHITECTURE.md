@@ -283,7 +283,7 @@ This enables structural sharing: when the snapshot layer sees that `settings` ha
 
 ### Overview
 
-`snapshot(proxy)` freezes copies of the root state and supported nested objects, preserving class prototypes. Unchanged sub-trees reuse previous snapshot references. Opaque leaves retain their references, and newly allocated getter results are not automatically frozen; see [snapshot semantics](./TUTORIAL.md#snapshots).
+`snapshot(proxy)` freezes copies of the root state and supported nested objects, which stay instances of their classes. Unchanged sub-trees reuse previous snapshot references. Opaque leaves retain their references, and newly allocated getter results are not automatically frozen; see [snapshot semantics](./TUTORIAL.md#snapshots).
 
 ### Snapshot Creation Flow
 
@@ -600,7 +600,7 @@ No special handling is needed — three mechanisms in the existing design make i
 
 2. **Getters** — the table per prototype records the nearest prototype that holds an accessor for each key, so a nearer data field shadows a base getter. The write proxy evaluates a getter when that prototype still defines one. For snapshots, `installMemoizedGetters()` visits the instance and its prototypes in order, so a nearer data field or accessor shadows a base getter with the same key.
 
-3. **Snapshot prototype** — `createSnapshotRecursive()` creates snapshot objects with `Object.create(Object.getPrototypeOf(target))`, preserving the full prototype chain. This means `snapshot(store) instanceof DerivedClass` is `true`, and `installMemoizedGetters()` installs getters from all levels with cross-snapshot memoization.
+3. **Snapshot prototype** — for each class prototype that has a getter, `snapshot.ts` makes one object, once, that inherits from it and carries a memoizing accessor for each getter of the class and its parents; a snapshot is created from that object, and from the class prototype itself when the class has no getter. So `snapshot(store) instanceof DerivedClass` is `true`, the class getters are not own keys of a snapshot, and a snapshot costs nothing per getter. The accessor is shared by every snapshot of the class, so it finds the snapshot and its live node from `this` at each run, and asks the class for its getter then, so a getter redefined on the class is the one that runs. A tracked read in a React component runs it on proxy-compare's copy of the snapshot, which is registered as standing for the snapshot, so a tracked and a plain read share one cached result. A mutable copy for undo or a restore is created from the class prototype, not the derived one. An own accessor of an object literal is installed on the snapshot in the place the object lists it.
 
 `super.method()` calls also work because they use the language-level prototype dispatch mechanism, which resolves to the parent method with `this` still bound to the proxy.
 

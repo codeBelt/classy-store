@@ -326,6 +326,8 @@ Validates at creation time — throws `[not-a-store]` if the argument is not a s
 
 Reads a snapshot with frozen copies of the root state, nested plain objects, arrays, and reactive collections, cached by store version with structural sharing. Opaque leaves such as native `Map`, `Set`, `Date`, functions, and other nested class instances retain their references. New objects returned by computed getters are cached but not automatically frozen. Treat all results as readonly; see [snapshot semantics](./TUTORIAL.md#snapshots).
 
+A snapshot of a class instance is an instance of the class: `instanceof` and `constructor` give the class. Its class getters are not own keys: they sit, memoized, on one object per class that inherits from the class prototype, so `Object.getPrototypeOf(snapshot)` is that object for a class with a getter. A spread or a serialised snapshot (`{...snap}`, `JSON.stringify`, `structuredClone`) carries data, not computed values; name a computed value to copy it. A getter of an object literal stays an own accessor of the snapshot, listed where the store lists it. A snapshot of a reactive collection does not list `size`; `snap.size` reads it. Inside a snapshot getter `this` is the frozen snapshot, read through a tracker: it has the store's keys, and is an instance of the class.
+
 ```typescript
 import {snapshot} from '@codebelt/classy-store';
 
@@ -416,7 +418,7 @@ const store = createClassyStore({todos: [new Todo()]});
 store.todos[0].toggle(); // notifies subscribers of `store`
 ```
 
-Instances are proxied like plain objects, their getters are memoized, and their snapshots keep the class prototype. The class passed to `createClassyStore()` itself needs no marker. [Reactive nested classes](./TUTORIAL.md#reactive-nested-classes)
+Instances are proxied like plain objects, their getters are memoized, and their snapshots are instances of the class. The class passed to `createClassyStore()` itself needs no marker. [Reactive nested classes](./TUTORIAL.md#reactive-nested-classes)
 
 ### `reactiveMap<K, V>(initial?)`
 

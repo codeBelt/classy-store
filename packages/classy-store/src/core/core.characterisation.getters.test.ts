@@ -1227,19 +1227,14 @@ describe('a getter that throws', () => {
     expect(runs.strict).toBe(4);
   });
 
-  // FINDING: a snapshot cannot be spread or serialised while one of its getters throws.
-  it('makes spreading and JSON.stringify of the snapshot throw, but not Object.keys', () => {
+  // Was a finding: a snapshot could not be spread or serialised while one of its getters threw. Decision 43 keeps class getters off a snapshot's own keys, so neither runs one.
+  it('lets the snapshot be spread and serialised, as the store is', () => {
     const {store} = createLoader();
     const snap = snapshot(store);
 
-    expect(() => ({...snap})).toThrow(RangeError);
-    expect(() => JSON.stringify(snap)).toThrow(RangeError);
-    expect(Object.keys(snap)).toEqual([
-      'count',
-      'unrelated',
-      'strict',
-      'outer',
-    ]);
+    expect({...snap} as object).toEqual({count: 0, unrelated: 0});
+    expect(JSON.stringify(snap)).toBe('{"count":0,"unrelated":0}');
+    expect(Object.keys(snap)).toEqual(['count', 'unrelated']);
 
     // The live store keeps class getters off its own keys, so it is unaffected.
     expect({...store}).toEqual({count: 0, unrelated: 0});
@@ -1480,10 +1475,11 @@ describe('a getter on an object literal passed to createClassyStore', () => {
     expect(Object.hasOwn(instance, 'double')).toBe(false);
     expect('double' in instance).toBe(true);
 
-    // So the live store leaves a class getter out of a copy; a snapshot does not.
+    // So the live store leaves a class getter out of a copy, and so does a
+    // snapshot (decision 43).
     expect({...instance}).toEqual({count: 2});
     expect(JSON.stringify(instance)).toBe('{"count":2}');
-    expect(JSON.stringify(snapshot(instance))).toBe('{"count":2,"double":4}');
+    expect(JSON.stringify(snapshot(instance))).toBe('{"count":2}');
   });
 
   it('throws a TypeError when assigned to, and notifies no one', () => {
@@ -1671,14 +1667,14 @@ describe('a getter with a symbol key', () => {
     expect(runs()).toBe(2);
   });
 
-  it('is an inherited key of the store and an own enumerable accessor of the snapshot', () => {
+  it('is an inherited key of the store and of the snapshot', () => {
     const {store, runs} = createTotals();
     const snap = snapshot(store);
 
     expect(total in store).toBe(true);
     expect(Object.hasOwn(store, total)).toBe(false);
-    expect(Object.getOwnPropertySymbols(snap)).toEqual([total]);
-    expect(Object.getOwnPropertyDescriptor(snap, total)?.enumerable).toBe(true);
+    expect(Object.getOwnPropertySymbols(snap)).toEqual([]);
+    expect(total in snap).toBe(true);
     expect([snap[total], snap[total]]).toEqual([20, 20]);
     expect(runs()).toBe(1);
   });
@@ -1789,7 +1785,7 @@ describe('static getters', () => {
     expect(store.viaName).toBe(6);
   });
 
-  // FINDING: the snapshot of a class store is a plain object, and spreading it throws.
+  // FINDING: the snapshot of a class store is a plain object. Spreading it threw while Function.prototype's `arguments` and `caller` accessors were copied on as own keys; decision 43 leaves them on the prototype.
   it('on a class store are computed on its snapshot, which is an object and not a class', () => {
     class Settings {
       static base = 2;
@@ -1805,8 +1801,7 @@ describe('static getters', () => {
     expect(typeof snap).toBe('object');
     expect((snap as unknown as {viaThis: number}).viaThis).toBe(6);
     expect((snap as unknown as {base: number}).base).toBe(2);
-    // Function.prototype's `arguments` and `caller` accessors were copied on.
-    expect(() => ({...snap})).toThrow(TypeError);
+    expect({...snap} as object).toEqual({base: 2});
   });
 });
 
@@ -2215,8 +2210,8 @@ describe('a getter that reads a property the store does not have', () => {
 });
 
 describe('a getter that asks for the shape of `this` on a snapshot', () => {
-  // FINDING: on a snapshot a getter runs with `this` bound to a tracking proxy over an empty object.
-  it('sees no own keys: Object.keys(this), `in`, for...in, spread and JSON.stringify come back empty', () => {
+  // Was a finding: on a snapshot a getter ran with `this` bound to a tracking proxy over an empty object. Decision 43 makes it a tracking proxy over the frozen snapshot.
+  it('sees the keys the store has: Object.keys(this), `in`, for...in, spread and JSON.stringify', () => {
     class Shape {
       a = 1;
       b = 2;
@@ -2255,16 +2250,16 @@ describe('a getter that asks for the shape of `this` on a snapshot', () => {
     expect(Object.keys(store.copy)).toEqual(['a', 'b']);
 
     expect([snap.keys, snap.hasA, snap.forIn, snap.json]).toEqual([
-      [],
-      false,
-      [],
-      '{}',
+      ['a', 'b'],
+      true,
+      ['a', 'b'],
+      '{"a":1,"b":2}',
     ]);
-    expect(Object.keys(snap.copy)).toEqual([]);
+    expect(Object.keys(snap.copy)).toEqual(['a', 'b']);
   });
 
-  // FINDING: for the same reason `this` is not an instance of the class there, though the snapshot is.
-  it('is not an instance of its class inside the getter, though the snapshot is', () => {
+  // Was a finding: for the same reason `this` was not an instance of the class there. Its prototype is the object decision 43 derives from the class, not the class prototype.
+  it('is an instance of its class inside the getter, with the derived prototype', () => {
     class Shape {
       get isShape(): boolean {
         return this instanceof Shape;
@@ -2279,11 +2274,11 @@ describe('a getter that asks for the shape of `this` on a snapshot', () => {
 
     expect([store.isShape, store.hasShapePrototype]).toEqual([true, true]);
     expect(snap).toBeInstanceOf(Shape);
-    expect([snap.isShape, snap.hasShapePrototype]).toEqual([false, false]);
+    expect([snap.isShape, snap.hasShapePrototype]).toEqual([true, false]);
   });
 
-  // FINDING: a getter that returns `this` hands out that tracking proxy instead of the snapshot.
-  it('returns the store from a getter that returns `this`, but not the snapshot', () => {
+  // Was a finding: a getter that returned `this` handed out that tracking proxy instead of the snapshot.
+  it('returns the store from a getter that returns `this`, and the snapshot', () => {
     class Self {
       a = 1;
 
@@ -2295,8 +2290,8 @@ describe('a getter that asks for the shape of `this` on a snapshot', () => {
     const snap = snapshot(store);
 
     expect(store.self).toBe(store);
-    expect(snap.self).not.toBe(snap);
-    expect(Object.keys(snap.self)).toEqual([]);
+    expect(snap.self).toBe(snap);
+    expect(Object.keys(snap.self)).toEqual(['a']);
     expect(snap.self.a).toBe(1);
   });
 

@@ -1,4 +1,7 @@
-import {originalSnapshotAccessor} from '../../storeRuntime';
+import {
+  originalSnapshotAccessor,
+  originalSnapshotPrototype,
+} from '../../storeRuntime';
 import {canProxy} from '../internal/internal';
 
 /** Restore proxyable snapshot data as mutable objects, preserving prototypes. */
@@ -16,7 +19,7 @@ export function cloneSnapshotValue(
         new Array(value.length),
         Object.getPrototypeOf(value),
       )
-    : Object.create(Object.getPrototypeOf(value));
+    : Object.create(originalSnapshotPrototype(Object.getPrototypeOf(value)));
   clones.set(value, clone);
 
   for (const key of Reflect.ownKeys(value)) {
@@ -24,13 +27,10 @@ export function cloneSnapshotValue(
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (!descriptor) continue;
     if (!('value' in descriptor)) {
-      const original = originalSnapshotAccessor(descriptor.get);
-      if (original !== null) {
-        Object.defineProperty(clone, key, {
-          ...(original ?? descriptor),
-          configurable: true,
-        });
-      }
+      Object.defineProperty(clone, key, {
+        ...(originalSnapshotAccessor(descriptor.get) ?? descriptor),
+        configurable: true,
+      });
       continue;
     }
     Object.defineProperty(clone, key, {
