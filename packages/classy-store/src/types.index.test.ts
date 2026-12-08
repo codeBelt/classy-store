@@ -11,9 +11,10 @@ import {createClassyStore, snapshot, subscribe} from './index';
 // surprise. It records that type; it does not endorse it.
 
 describe('main entry point types', () => {
-  test('the entry exports six values and no others', () => {
+  test('the entry exports seven values and no others', () => {
     expectTypeOf<keyof typeof entry>().toEqualTypeOf<
       | 'batch'
+      | 'ClassyStore'
       | 'createClassyStore'
       | 'PROXYABLE'
       | 'shallowEqual'
@@ -21,6 +22,7 @@ describe('main entry point types', () => {
       | 'subscribe'
     >();
     expect(Object.keys(entry).sort()).toEqual([
+      'ClassyStore',
       'PROXYABLE',
       'batch',
       'createClassyStore',

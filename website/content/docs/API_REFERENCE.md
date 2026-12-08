@@ -12,6 +12,7 @@ to do about it.
 | What you need                                            | API                                                                                   |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | Create shared state from a class or object               | `createClassyStore(instance)`                                                         |
+| Make a class a store from its constructor                | `class X extends ClassyStore`                                                         |
 | Render store data in React                               | `useClassyStore(store)` or `useClassyStore(store, selector)`                          |
 | Create a store owned by a component                      | `useLocalStore(factory)`                                                              |
 | Bind a reusable hook to an existing store                | `createStoreHook(store)`                                                              |
@@ -32,17 +33,17 @@ persistence handle. They do not create those handles or subscribe to store data.
 
 Import from the entry that owns the API. Core, collections, and utilities do not depend on React.
 
-| Import path                           | Runtime exports                                                                              | Public types                                                                                                                                                                                                               |
-| ------------------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@codebelt/classy-store`              | `createClassyStore`, `snapshot`, `subscribe`, `batch`, `shallowEqual`, `PROXYABLE`           | `Snapshot`, `SubscribeOptions`                                                                                                                                                                                             |
-| `@codebelt/classy-store/react`        | `useClassyStore`, `useLocalStore`, `createStoreHook`, `useHistoryStatus`, `usePersistStatus` | `UseClassyStoreSelectorOptions`                                                                                                                                                                                            |
-| `@codebelt/classy-store/react/server` | `prepareStoreForHydration`                                                                   | —                                                                                                                                                                                                                          |
-| `@codebelt/classy-store/collections`  | `reactiveMap`, `reactiveSet`                                                                 | `ReactiveMap`, `ReactiveSet`, `ReactiveMapSnapshot`, `ReactiveSetSnapshot`                                                                                                                                                 |
-| `@codebelt/classy-store/utils`        | `persist`, `withHistory`, `subscribeKey`, `devtools`                                         | `PersistOptions`, `PersistHandle`, `PersistStatus`, `PersistOperation`, `PropertyTransform`, `StorageAdapter`, `HistoryOptions`, `HistoryHandle`, `HistoryStatus`, `DevtoolsOptions`, `DevtoolsHandle`, `SubscribeOptions` |
-| `@codebelt/classy-store/vue`          | `useClassyStore`                                                                             | —                                                                                                                                                                                                                          |
-| `@codebelt/classy-store/svelte`       | `toSvelteStore`                                                                              | `ClassyReadable`                                                                                                                                                                                                           |
-| `@codebelt/classy-store/solid`        | `useClassyStore`                                                                             | —                                                                                                                                                                                                                          |
-| `@codebelt/classy-store/angular`      | `injectClassyStore`                                                                          | —                                                                                                                                                                                                                          |
+| Import path                           | Runtime exports                                                                                   | Public types                                                                                                                                                                                                               |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@codebelt/classy-store`              | `createClassyStore`, `ClassyStore`, `snapshot`, `subscribe`, `batch`, `shallowEqual`, `PROXYABLE` | `Snapshot`, `SubscribeOptions`                                                                                                                                                                                             |
+| `@codebelt/classy-store/react`        | `useClassyStore`, `useLocalStore`, `createStoreHook`, `useHistoryStatus`, `usePersistStatus`      | `UseClassyStoreSelectorOptions`                                                                                                                                                                                            |
+| `@codebelt/classy-store/react/server` | `prepareStoreForHydration`                                                                        | —                                                                                                                                                                                                                          |
+| `@codebelt/classy-store/collections`  | `reactiveMap`, `reactiveSet`                                                                      | `ReactiveMap`, `ReactiveSet`, `ReactiveMapSnapshot`, `ReactiveSetSnapshot`                                                                                                                                                 |
+| `@codebelt/classy-store/utils`        | `persist`, `withHistory`, `subscribeKey`, `devtools`                                              | `PersistOptions`, `PersistHandle`, `PersistStatus`, `PersistOperation`, `PropertyTransform`, `StorageAdapter`, `HistoryOptions`, `HistoryHandle`, `HistoryStatus`, `DevtoolsOptions`, `DevtoolsHandle`, `SubscribeOptions` |
+| `@codebelt/classy-store/vue`          | `useClassyStore`                                                                                  | —                                                                                                                                                                                                                          |
+| `@codebelt/classy-store/svelte`       | `toSvelteStore`                                                                                   | `ClassyReadable`                                                                                                                                                                                                           |
+| `@codebelt/classy-store/solid`        | `useClassyStore`                                                                                  | —                                                                                                                                                                                                                          |
+| `@codebelt/classy-store/angular`      | `injectClassyStore`                                                                               | —                                                                                                                                                                                                                          |
 
 ESM and CommonJS callers using the same package installation can pass stores
 between them. For example, a utility loaded with `require('@codebelt/classy-store/utils')`
@@ -91,13 +92,13 @@ const myStore = createClassyStore(new MyClass());
 - **A method read through the store ignores the `this` its caller passes**; it always runs on the store. A function read from a snapshot or from your own object runs with the `this` its caller gives. Call methods on the live store: a method on a snapshot is the plain function, and a shorthand method that writes `this` throws there
 - **Writing a method you read back into the store** stores the function it wraps: `store.a = store.a` is no change, and `store.b = store.a` stores `a`'s function. A method read from one store and written into another, or into a list, stays bound to the first store. A copy made through the store (`{...store}`) copies methods; a copy of a snapshot or of your object copies plain functions
 - **A property that is read-only and not configurable**, for example after `Object.freeze(store)`, hands out its function as it is, unbound. Make a property read-only through the store, or freeze the object: a property made read-only on your own object behind the store, after the store has handed out its method, throws on the next read
-- **A class with an arrow-function field** writes to the raw object from that field, and no subscriber hears it. Use a prototype method
+- **A class with an arrow-function field** writes to the raw object from that field, and no subscriber hears it, unless it extends [`ClassyStore`](#classystore). Extend `ClassyStore`, or use a prototype method
 - **A setter** is a transaction, as a method is: a setter that writes two fields notifies a synchronous subscriber once, when it returns or throws
 - **Getters** cache results from the store properties they read. Initialize optional fields used in getters, including fields whose initial value is `undefined`
 - **A getter that asks `key in this`, or lists the keys of `this`** (`Object.keys`, `Object.entries`, `for...in`, a spread), runs again when a key is added or deleted, or a definition changes whether a key is enumerable. An own-property check inside a getter (`Object.hasOwn(this, key)`, `this.hasOwnProperty(key)`, `Object.getOwnPropertyDescriptor(this, key)`) is not tracked in 1.0: the getter keeps its answer after the key is added or deleted. Use `key in this`
 - **A getter must not write to the store it reads.** An assignment, a `delete` or a definition on the getter's own object while it runs throws, on the store and on a snapshot, in strict code and in code that is not strict, a `TypeError` with the code [`getter-write`](./ERRORS.md#getter-write), also when a method the getter calls makes the write; nothing is written and no subscriber is told. A write to another store and a store built inside a getter are allowed. A getter records only what it reads from its own object: one that reads another store or a static is not recomputed when that changes. Hold the other store as a field
 - **A class's prototype** is read once per key and remembered. Changing a prototype after its first read through a store (hot reloading, test doubles, patching a class) is unspecified. Today: a getter redefined on the class runs its new body at its next recompute; a getter removed or replaced by a value is seen at its next recompute; an override added nearer the instance is not seen; and a getter added for a key that was read as missing is seen but not memoized
-- **Nested plain objects, arrays, and reactive collections** share a single proxy per object. Retained rows stay reactive after reordering or filtering. A separately created store embedded by its proxy, or by the raw object it was made from, stays reactive too; the store keeps raw objects in the raw object, never proxies. Ordinary nested class instances remain opaque; a class opts in with [`static [PROXYABLE] = true`](#proxyable). Two cases hand an object out as it is, with no proxy: an object frozen before it reached the store, and a property defined through the store as read-only with an object as its value
+- **Nested plain objects, arrays, and reactive collections** share a single proxy per object. Retained rows stay reactive after reordering or filtering. A separately created store embedded by its proxy, or by the raw object it was made from, stays reactive too; the store keeps raw objects in the raw object, never proxies. Ordinary nested class instances remain opaque; a class opts in with [`static [PROXYABLE] = true`](#proxyable). An instance of a class that extends [`ClassyStore`](#classystore) is a store already, and is reactive wherever it is placed. Two cases hand an object out as it is, with no proxy: an object frozen before it reached the store, and a property defined through the store as read-only with an object as its value
 - **A plain object from another realm**, made in an iframe or a Node `vm` context, is state like any other plain object: it is proxied, and frozen in snapshots. Do not freeze a raw object behind the store once the store holds it: a read through the store of a nested object below a property frozen that way throws a `TypeError`. Freeze through the store instead (`Object.freeze(store.settings)`)
 - **`includes`, `indexOf` and `lastIndexOf` on a list** find an object in the store by the object you pushed, its proxy or a snapshot of it, and give the nearest index of any of them. Any other element, such as a snapshot kept as a value, a frozen object or a `Date`, is found by reference, as in a plain array, and a primitive as the native method finds it. A reactive collection matches every member by identity instead; see [Reactive collections](./REACTIVE_COLLECTIONS_TUTORIAL.md)
 - **Frozen objects**, snapshots included, are kept by reference as immutable values and are not proxied. Replace the field to publish a change; see [Frozen objects are values](./TUTORIAL.md#frozen-objects-are-values)
@@ -105,6 +106,38 @@ const myStore = createClassyStore(new MyClass());
 Keep the returned proxy as the mutable store. Writes to the original instance
 or raw nested objects bypass notifications and snapshot invalidation. See the
 [mutation and getter constraints](./TUTORIAL.md#tips--gotchas).
+
+### `ClassyStore`
+
+A base class whose constructor returns the store, so a class that extends it is a store from its first line. Field initialisers, the constructor body, arrow-function fields, methods bound in the constructor, and whatever the constructor starts (a timer, a listener, a request) all see the store as `this`.
+
+```typescript
+import {ClassyStore} from '@codebelt/classy-store';
+
+class TodoStore extends ClassyStore {
+  items: string[] = [];
+
+  add = (text: string) => {
+    this.items.push(text);
+  };
+}
+
+const todoStore = new TodoStore(); // already a store
+```
+
+```typescript
+export const ClassyStore: new () => object;
+```
+
+- **An arrow-function field is a method**, by the same rule as any function in a field: read through the store, it is one transaction, and a subclass's arrow field that overrides the parent's is one too. See [Which functions are methods](./TUTORIAL.md#which-functions-are-methods)
+- **A callback held in a field is compared on a snapshot**, where it is the function you stored: `snapshot(store).onSave === cb`. Read through the store, it is the store's method of it
+- **Call an arrow method on the store.** Taken from a snapshot it still writes the store, because its `this` is the store, but one write at a time and not as one transaction
+- **`createClassyStore(new X())`** returns the same store. `instanceof X` and `instanceof ClassyStore` are true on the store and on its snapshots
+- **The base class takes no arguments**: `super(value)` is a type error
+- **Such a class is reactive wherever it is placed**, in another store or in a list, with no [`PROXYABLE`](#proxyable) marker
+- **A constructor runs once per store made.** Under React's `StrictMode`, [`useLocalStore`](#uselocalstorefactory) makes two stores in development, so a constructor that starts a timer starts two. Start timers and listeners from a method called in an effect
+- **A `#private` field is never state.** The store cannot see it and a snapshot cannot hold it: a write to it notifies no one, a getter that reads it is not recomputed, and reading that getter on a snapshot throws a `TypeError`. Code that runs on the live store can use one, for example to hold a timer. For private state, use TypeScript's `private` keyword: it is an ordinary field
+- **A class that has to extend another class** uses `createClassyStore(new X())` and prototype methods
 
 ### `useClassyStore(store, selector?, options?)`
 
@@ -437,7 +470,7 @@ const store = createClassyStore({todos: [new Todo()]});
 store.todos[0].toggle(); // notifies subscribers of `store`
 ```
 
-Instances are proxied like plain objects, their getters are memoized, and their snapshots are instances of the class. The class passed to `createClassyStore()` itself needs no marker. [Reactive nested classes](./TUTORIAL.md#reactive-nested-classes)
+Instances are proxied like plain objects, their getters are memoized, and their snapshots are instances of the class. The class passed to `createClassyStore()` itself needs no marker, and neither does a class that extends [`ClassyStore`](#classystore). `static [PROXYABLE] = false` keeps instances opaque on purpose, which is also the default. [Reactive nested classes](./TUTORIAL.md#reactive-nested-classes)
 
 ### `reactiveMap<K, V>(initial?)`
 

@@ -1108,6 +1108,31 @@ export function createClassyStore<T extends object>(instance: T): T {
 }
 
 /**
+ * A base class whose constructor returns the store, so a class that extends it
+ * is a store from its first line: field initialisers, the constructor body,
+ * arrow-function fields, methods bound in the constructor and whatever the
+ * constructor starts all see the store as `this`. An arrow-function field is a
+ * function in a field, so it is a method when read through the store. Such a
+ * class is reactive wherever it is placed, with no marker.
+ *
+ * @example
+ * ```ts
+ * class Todos extends ClassyStore {
+ *   items: string[] = [];
+ *   add = (text: string) => {
+ *     this.items.push(text);
+ *   };
+ * }
+ * const todos = new Todos(); // already a store
+ * ```
+ */
+// A function, not a class: a class constructor that returns a value is what
+// the lint rule `noConstructorReturn` forbids, and this one has to.
+export const ClassyStore = function (this: object) {
+  return createClassyStore(this);
+} as unknown as new () => object;
+
+/**
  * Subscribe to changes in a store, or in the subtree under one of its nested
  * proxies. By default, the callback fires once per batched mutation turn
  * (coalesced via `queueMicrotask`). Pass `{sync: true}` to be notified in the

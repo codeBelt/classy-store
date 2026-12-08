@@ -298,6 +298,7 @@ so the first column of both tables holds the commit's subject.
 | feat(devtools): send the root store's class getter values                                        | `./utils`       |          3,656 |      3,730 |
 | feat(history): restore a nested object in place on undo and time travel                          | `./utils`       |          3,974 |      4,054 |
 | perf(subscribeKey): read the live value, without a snapshot of the whole store                   | `./utils`       |          3,997 |      4,077 |
+| feat(core): add the base class ClassyStore                                                       | `.`             |          5,306 |      5,413 |
 
 ## Changes to the tooling
 

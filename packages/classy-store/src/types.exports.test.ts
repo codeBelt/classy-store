@@ -4,6 +4,7 @@ import {reactiveMap} from './collections/index';
 import {injectClassyStore} from './frameworks/angular/angular';
 import {
   batch,
+  ClassyStore,
   createClassyStore,
   PROXYABLE,
   type Snapshot,
@@ -64,6 +65,25 @@ describe('public entry point types', () => {
       // @ts-expect-error A snapshot of an opted-in class is readonly.
       snapshot(store).todos[0].done = true;
     }).toThrow(TypeError);
+  });
+
+  test('ClassyStore is a base class of no arguments, and a subclass is its own store type', () => {
+    expectTypeOf(ClassyStore).toEqualTypeOf<new () => object>();
+    class Todos extends ClassyStore {
+      items: string[] = [];
+      add = (text: string): void => {
+        this.items.push(text);
+      };
+    }
+    const todos = new Todos();
+    expectTypeOf(todos).toEqualTypeOf<Todos>();
+    expectTypeOf(createClassyStore(todos)).toEqualTypeOf<Todos>();
+    expectTypeOf(snapshot(todos)).toEqualTypeOf<Snapshot<Todos>>();
+    expectTypeOf<Snapshot<Todos>['add']>().toEqualTypeOf<
+      (text: string) => void
+    >();
+    expect(createClassyStore(todos)).toBe(todos);
+    expect(todos instanceof ClassyStore).toBe(true);
   });
 
   test('every utility returns a handle with dispose()', () => {

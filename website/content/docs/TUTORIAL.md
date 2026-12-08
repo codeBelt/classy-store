@@ -82,7 +82,7 @@ export const todoStore = createClassyStore(new TodoStore());
 
 Key points:
 
-- Prototype methods mutate state by assigning to `this` through the proxy. Arrow-function fields cannot be rebound; see [method constraints](#dont-use-arrow-functions-for-methods).
+- Prototype methods mutate state by assigning to `this` through the proxy. An arrow-function field writes to the raw object unless the class extends `ClassyStore`; see [arrow-function methods](#arrow-function-methods-need-classystore).
 - `get` accessors cache derived values until their tracked store dependencies change. Keep them pure; time and external variables are not tracked dependencies.
 - Nested plain objects and arrays (like `items` and each item inside it) are automatically wrapped in child proxies. `item.done = true` triggers a notification just like a top-level write.
 
@@ -574,31 +574,61 @@ counterStore.count++;
 
 When every state change goes through a method, you can search for callers of that method to understand how your state changes. When state is set directly from dozens of components, tracking down bugs becomes much harder.
 
-### Don't use arrow functions for methods
+### Arrow-function methods need `ClassyStore`
 
-Arrow function properties (`handler = () => {}`) are own properties whose `this` is lexically bound to the raw class instance at construction time. `.bind()` cannot override an arrow function's `this`, so when the proxy's GET trap binds it to the proxy receiver, the bind is silently ignored. Mutations inside the arrow function bypass the SET trap entirely — no notifications, no reactivity.
+An arrow function property (`increment = () => {}`) captures `this` when the object is constructed. In a class wrapped with `createClassyStore(new X())`, that is the raw instance, not the store: its writes bypass the proxy, and no subscriber hears them. The same goes for a method bound in the constructor, and for a timer, listener or request the constructor starts.
+
+Extend `ClassyStore` and the constructor returns the store, so `this` is the store from the first line: field initialisers, the constructor body, arrow-function fields and whatever the constructor starts all write through it. An arrow-function field is then a method like any other: one transaction per call.
 
 ```ts
-class IncorrectStore {
+import {ClassyStore, createClassyStore} from '@codebelt/classy-store';
+
+class TimerStore extends ClassyStore {
+  seconds = 0;
+
+  constructor() {
+    super();
+    setInterval(() => {
+      this.seconds++; // `this` is the store: reactive
+    }, 1000);
+  }
+
+  // ✅ An arrow method: `this` is the store
+  reset = () => {
+    this.seconds = 0;
+  };
+}
+
+const timerStore = new TimerStore(); // already a store
+
+class PlainStore {
   count = 0;
 
   // ❌ Arrow function — `this` is the raw object, mutations are invisible
   increment = () => {
-    this.count++; // bypasses the proxy SET trap
+    this.count++;
   };
-}
 
-class CorrectStore {
-  count = 0;
-
-  // ✅ Prototype method — `this` is bound to the proxy by the GET trap
-  increment() {
-    this.count++; // goes through the proxy SET trap → reactive
+  // ✅ Prototype method — `this` is the store when called through it
+  add() {
+    this.count++;
   }
 }
+
+const plainStore = createClassyStore(new PlainStore());
 ```
 
-The same limitation applies to methods bound to the raw instance in its constructor. JavaScript `#private` fields also cannot be accessed through a proxy receiver; use ordinary fields for reactive state.
+A few things follow:
+
+- **Call an arrow method on the store.** Taken from a snapshot it still writes the store, since its `this` is the store, but one write at a time and not as one transaction. A prototype method read from a snapshot is the plain function, and one that writes `this` throws there.
+- **A callback held in a field is compared on a snapshot**, where it is the function you stored: `snapshot(store).onSave === cb`. Read through the store, it is the store's method of it.
+- **A constructor runs once per store made.** Under React's `StrictMode`, `useLocalStore` makes two stores in development, so a constructor that starts a timer starts two. Start timers and listeners from a method you call in an effect.
+- **A class that has to extend another class** cannot extend `ClassyStore`: use `createClassyStore(new X())` and prototype methods.
+- **A class that extends `ClassyStore` is reactive wherever it is placed**, in another store or in a list, with no marker.
+
+### `#private` fields are never state
+
+The store cannot see a `#private` field and a snapshot cannot hold one: a write to it notifies no one, a getter that reads it is not recomputed, and reading that getter on a snapshot, which is what every framework binding does, throws a `TypeError`. In a class that extends `ClassyStore`, a `#private` field or method can be used by code that runs on the live store, for example to hold a timer or an abort controller. Without the base class, a method that touches one throws. For state that should be private, use TypeScript's `private` keyword: it is an ordinary field.
 
 ### Which functions are methods
 
@@ -620,7 +650,7 @@ Call methods on the live store. A method on a snapshot is the plain function: a 
 
 A property that is read-only and not configurable, for example after `Object.freeze(store)`, hands out its function as it is, unbound. Make a property read-only through the store, or freeze the object: a property made read-only on your own object behind the store, after the store has handed out its method, throws on the next read.
 
-A class that uses an arrow-function field writes to the raw object, and no subscriber hears it. Use a prototype method, as [above](#dont-use-arrow-functions-for-methods).
+A class that uses an arrow-function field and does not extend `ClassyStore` writes to the raw object from that field, and no subscriber hears it. Extend `ClassyStore`, or use a prototype method, as [above](#arrow-function-methods-need-classystore).
 
 ### Keep computed getters pure
 
@@ -686,7 +716,7 @@ counterStore.count;
 
 ### Non-proxyable types
 
-Nested native `Date`, `RegExp`, `Map`, and `Set` values, arbitrary nested class instances, and [frozen objects](#frozen-objects-are-values) remain opaque. Replacing the field notifies subscribers; mutating the existing object does not. For observable collection operations, use `reactiveMap()` and `reactiveSet()`. For dates, a timestamp field works well. The root class passed to `createClassyStore()` is proxied; this does not make every class instance nested inside it reactive.
+Nested native `Date`, `RegExp`, `Map`, and `Set` values, arbitrary nested class instances, and [frozen objects](#frozen-objects-are-values) remain opaque. Replacing the field notifies subscribers; mutating the existing object does not. For observable collection operations, use `reactiveMap()` and `reactiveSet()`. For dates, a timestamp field works well. The root class passed to `createClassyStore()` is proxied; this does not make every class instance nested inside it reactive. An instance of a class that extends `ClassyStore` is a store already, and is reactive wherever it is placed.
 
 ### Reactive nested classes
 
@@ -710,7 +740,7 @@ const todoStore = createClassyStore({todos: [new Todo('Write docs')]});
 todoStore.todos[0].toggle();
 ```
 
-The limits of the root class apply to these classes too: use prototype methods rather than arrow-function fields, and ordinary fields rather than `#private` ones. JSON does not keep a prototype, so persist such instances with a [property transform](./PERSIST_TUTORIAL.md).
+The limits of the root class apply to these classes too: use prototype methods rather than arrow-function fields, or extend `ClassyStore`, and ordinary fields rather than `#private` ones. `static [PROXYABLE] = false` keeps a class's instances opaque on purpose, which is also the default. JSON does not keep a prototype, so persist such instances with a [property transform](./PERSIST_TUTORIAL.md).
 
 ### Snapshots stored in a store
 

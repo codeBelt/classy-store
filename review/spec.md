@@ -2163,7 +2163,9 @@ sections above follow it.
     `devtools` naming reading the key; a component that calls an arrow method
     taken from a snapshot; a compiler's real ES5 output (the rows were written
     by hand). First: the two benchmark rows, recorded before the change, and
-    the tests of the table in section 4.
+    the tests of the table in section 4. Since T-49: the 17 compilations of
+    `spike-classes-2.md`, V1, an ES5 output among them, ran on the real code;
+    each calls an arrow method as one transaction, as section 4 says.
 16. **Decisions 1 and 19, 21 to 24.** Decided after the last review and read
     by no reviewer. They are the first things the independent review of stage
     4 reads.
