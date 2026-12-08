@@ -73,3 +73,36 @@ compatibility suite passes on its four versions. `bun run test:coverage`
 entry 4,421 bytes, budget 4,510, ceiling 5,575) and `bun run check:floor`
 pass. The browser suite runs in CI only: Playwright's Chromium is not
 installed on this machine.
+
+## Checkpoint 4: after the getters of step 4
+
+`core-bun-checkpoint-4.json` and `core-node-checkpoint-4.json` are the full
+core benchmark at `9da54c9`, after T-17 to T-24. Every ratio is inside its
+limit (the median, with the limit beside it):
+
+| Ratio           |  Bun | Limit | Node | Limit |
+| --------------- | ---: | ----: | ---: | ----: |
+| read            | 4.14 |    20 | 1.59 |   2.5 |
+| write           | 2.24 |   3.2 | 1.31 |   1.7 |
+| cached getter   | 9.33 |    41 | 2.36 |   5.3 |
+| cached snapshot |  5.5 |    10 | 1.36 |   1.8 |
+
+The cached-getter ratio fell again with the stamp of T-19: a cached getter
+read is about a quarter faster on both engines than at checkpoint 3. Two
+helper agents were building step 5 during this run, and the load average
+reached 60, so the spreads are wide: on Node the write ratio ranged up to
+2.07 and the snapshot ratio up to 1.88, above their limits, with medians
+inside them. Compare these rows with a run on a quiet machine only by their
+medians.
+
+The mutation run over `core.ts`, `ownership.ts` and `snapshot.ts`: 854, 148
+and 193 mutants, none unexplained and no stale entry. The equivalent entries
+of the rewritten getter functions (`readRaw`, `evaluateComputed` and the
+snapshot getter's tracker) were read again against the code: each reason
+still holds. T-24's review removed two entries of `defineProperty` that were
+wrong. `bun run test:coverage` (1,630 tests, every file at 100%), the
+typecheck, `bun run size` (the main entry 4,785 bytes, budget 4,881,
+ceiling 5,575), `bun run check:floor`, both fuzz files with 600 seeds, the
+React compatibility suite on its four versions, and the browser suite in
+Chromium (54 tests) pass. Playwright's Chromium 1255 is installed on this
+machine again; WebKit and Firefox run in CI only.

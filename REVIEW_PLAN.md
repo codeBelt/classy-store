@@ -105,7 +105,7 @@ agents run on Opus 5.5 at medium effort (ground rule "Models").
 
 ## Where stage 4 stands
 
-Updated 2026-12-07, at the stop for the night. Stage 4 follows `review/stage-4-tasks.md`, one task per
+Updated 2026-12-08. Stage 4 follows `review/stage-4-tasks.md`, one task per
 commit. Its working results are in `review/stage-4/`.
 
 **Done:**
@@ -324,11 +324,38 @@ commit. Its working results are in `review/stage-4/`.
   edit" failed once under the runner's load and marked an entry stale;
   applied by hand the mutant passed the suite three times, so the entry
   stays. That test is timing-bound and may do it again.
-- T-24 (the `has` and `ownKeys` traps, decision 7) is being built by a
-  helper on the branch `stage4/t24` from `32c49ec`. Checkpoint 4 follows.
+- T-24 at `9da54c9`: the `has` and `ownKeys` traps (decision 7), in
+  decision 10's one shape of dependency. `key in this` is recorded as a
+  read of the key; listing the keys records a reserved key whose value is
+  a per-node key counter, which the write traps move where they already
+  know a key came or went. Own-property checks inside a getter stay
+  untracked, and the docs say to use `in`. The helper's work was kept; the
+  review added a test and removed two entries of the equivalent list that
+  were wrong before this task: a definition of `length` on an object that
+  is not an array would have detached a child at a higher index. The main
+  entry is 4,785 bytes (+99), budget 4,881. Three alternating rounds
+  against `32c49ec`: every range overlaps the commit before on both
+  engines; creating a store reads a few percent slower by median (the two
+  traps each node's handler carries). Mutation on `core.ts`,
+  `ownership.ts` and `snapshot.ts` at `9da54c9`: 1,195 mutants, none
+  unexplained, no stale entry. The browser suite passes in Chromium (54
+  tests): Playwright's Chromium 1255 is installed on this machine again.
+- Step 5 is built by helper agents from the brief
+  `review/stage-4/briefs/step5.md`: T-25 alone (branch `stage4/t25`), and
+  T-27 at the same time (branch `stage4/t27`), because it touches only
+  the collections and the types. Both start from `9da54c9`. T-26 follows
+  T-25. They land in the order of the task list: T-25, T-26, T-27.
 
-**Next:** review T-24 against decisions 7 and 10, check and time it, bring
-it in, then checkpoint 4.
+- Checkpoint 4 passes at `9da54c9`: `review/stage-4/README.md` has its
+  figures. It ran while the step 5 helpers loaded the machine (load average
+  up to 60), so its Node spreads are wide; every median is inside its
+  limit.
+- T-27's helper reported first (`cbab750` on `stage4/t27`). The review
+  keeps it as built; it lands after T-26, with its budget line for
+  `./collections` (755 bytes, +49) and its changeset line.
+
+**Next:** review T-25 when its helper reports and bring it in, start T-26's
+helper from it, then land T-26 and T-27, then checkpoint 5.
 
 The throwaway worktrees of the step 7 fixers are in the scratchpad, on the
 branches `step7/fix-spec`, `step7/fix-records` and `step7/fix-tasks`, which
