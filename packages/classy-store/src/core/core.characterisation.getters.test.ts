@@ -1270,31 +1270,31 @@ function createGuarded() {
 }
 
 describe('a getter that catches the error of another getter', () => {
-  // FINDING: it records no dependency on the getter that threw, so it never leaves its fallback.
-  it('keeps its fallback on the live store after the other getter recovers', () => {
+  // Finding 36, fixed (decision 10): it records a dependency on the getter that threw.
+  it('leaves its fallback on the live store after the other getter recovers', () => {
     const {store, runs} = createGuarded();
     expect(store.safe).toBe('fallback');
 
     store.ready = true;
 
     expect(store.strict).toBe('ready');
-    expect(store.safe).toBe('fallback');
-    expect(runs()).toBe(1);
+    expect(store.safe).toBe('ready');
+    expect(runs()).toBe(2);
 
-    // A snapshot of the same state computes it afresh and disagrees.
+    // A snapshot of the same state agrees.
     expect(snapshot(store).safe).toBe('ready');
   });
 
-  // FINDING: the snapshot layer has the same gap once a snapshot computed the fallback.
-  it('keeps its fallback on later snapshots after the other getter recovers', () => {
+  // Finding 36, fixed on the snapshot layer as well.
+  it('leaves its fallback on later snapshots after the other getter recovers', () => {
     const {store, runs} = createGuarded();
     expect(snapshot(store).safe).toBe('fallback');
 
     store.ready = true;
 
     expect(snapshot(store).strict).toBe('ready');
-    expect(snapshot(store).safe).toBe('fallback');
-    expect(runs()).toBe(1);
+    expect(snapshot(store).safe).toBe('ready');
+    expect(runs()).toBe(2);
   });
 });
 

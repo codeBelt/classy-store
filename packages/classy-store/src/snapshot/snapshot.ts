@@ -61,6 +61,9 @@ const crossSnapshotMemo = new WeakMap<
   Map<string | symbol, GetterMemoEntry>
 >();
 
+/** Recorded for a getter that threw: no read gives it. */
+const THREW = Symbol();
+
 /** The snapshot getters being evaluated, innermost last, to report a cycle. */
 const runningGetters: {snap: object; prop: string | symbol}[] = [];
 
@@ -83,13 +86,19 @@ function computeWithTracking(
   const handler: ProxyHandler<object> = {
     get(_dummyTarget, prop, _receiver) {
       // Delegate to the real snapshot (receiver = snap so installed getters
-      // run with `this = snap`, triggering their own memoization chain).
-      const value = Reflect.get(snap, prop, snap);
-      if (!readProps.has(prop)) {
-        readProps.add(prop);
-        deps.push({prop, value});
+      // run with `this = snap`, triggering their own memoization chain). A
+      // getter that throws is recorded too, as a value no read gives, so a
+      // getter that caught the error runs again on the next snapshot.
+      let value: unknown = THREW;
+      try {
+        value = Reflect.get(snap, prop, snap);
+        return value;
+      } finally {
+        if (!readProps.has(prop)) {
+          readProps.add(prop);
+          deps.push({prop, value});
+        }
       }
-      return value;
     },
   };
 
@@ -102,11 +111,18 @@ function computeWithTracking(
  * Check if all previously recorded deps still hold on the current snapshot.
  * For data properties this is a reference comparison (structural sharing
  * guarantees stable refs for unchanged sub-trees). For getter properties
- * this invokes the getter (which is itself memoized), then compares.
+ * this invokes the getter (which is itself memoized), then compares; one
+ * that throws counts as changed.
  */
 function areMemoizedDepsValid(currentSnap: object, deps: GetterDep[]): boolean {
   for (const dep of deps) {
-    const currentValue = Reflect.get(currentSnap, dep.prop, currentSnap);
+    let currentValue: unknown;
+    try {
+      currentValue = Reflect.get(currentSnap, dep.prop, currentSnap);
+    } catch {
+      // A getter that throws now counts as changed.
+      return false;
+    }
     if (!Object.is(currentValue, dep.value)) return false;
   }
   return true;

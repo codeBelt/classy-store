@@ -917,3 +917,116 @@ describe('computed getters — one kind of dependency', () => {
     expect(runs).toBe(1);
   });
 });
+
+// ── A getter that reads a getter which threw (decision 10) ──────────────────
+
+describe('computed getters — a getter that reads a getter which threw', () => {
+  function createGuarded() {
+    const runs = {strict: 0, safe: 0};
+    class Guarded {
+      ready = false;
+      other = 0;
+
+      get strict(): string {
+        runs.strict++;
+        if (!this.ready) throw new RangeError('not ready');
+        return 'ready';
+      }
+
+      get safe(): string {
+        runs.safe++;
+        try {
+          return this.strict;
+        } catch {
+          return 'fallback';
+        }
+      }
+    }
+    return {store: createClassyStore(new Guarded()), runs};
+  }
+
+  it('leaves its fallback once the getter it caught can answer', () => {
+    const {store} = createGuarded();
+    expect(store.safe).toBe('fallback');
+
+    store.ready = true;
+
+    expect(store.safe).toBe('ready');
+    expect(snapshot(store).safe).toBe('ready');
+  });
+
+  it('returns its fallback without running while nothing was written', () => {
+    const {store, runs} = createGuarded();
+    expect(store.safe).toBe('fallback');
+    expect(store.safe).toBe('fallback');
+
+    expect(runs).toEqual({strict: 1, safe: 1});
+  });
+
+  it('is memoized again once the getter it read answers', () => {
+    const {store, runs} = createGuarded();
+    expect(store.safe).toBe('fallback');
+    store.ready = true;
+    expect(store.safe).toBe('ready');
+    const after = {...runs};
+
+    store.other = 1;
+
+    expect(store.safe).toBe('ready');
+    expect(runs).toEqual(after);
+  });
+
+  it('runs again when the getter it caught gives undefined once it can answer', () => {
+    class Model {
+      ready = false;
+
+      get inner(): string | undefined {
+        if (!this.ready) throw new RangeError('not ready');
+        return undefined;
+      }
+
+      get outer(): string {
+        try {
+          return this.inner ?? 'none';
+        } catch {
+          return 'caught';
+        }
+      }
+    }
+    const store = createClassyStore(new Model());
+    expect(store.outer).toBe('caught');
+
+    store.ready = true;
+
+    expect(store.outer).toBe('none');
+  });
+
+  it('runs again when the getter it read throws through a getter between them', () => {
+    class Model {
+      ready = false;
+
+      get strict(): string {
+        if (!this.ready) throw new RangeError('not ready');
+        return 'ready';
+      }
+
+      get middle(): string {
+        return `[${this.strict}]`;
+      }
+
+      get safe(): string {
+        try {
+          return this.middle;
+        } catch {
+          return 'fallback';
+        }
+      }
+    }
+    const store = createClassyStore(new Model());
+    expect(store.safe).toBe('fallback');
+
+    store.ready = true;
+
+    expect(store.safe).toBe('[ready]');
+  });
+});

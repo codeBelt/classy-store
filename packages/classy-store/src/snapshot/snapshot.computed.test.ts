@@ -327,3 +327,107 @@ describe('computed getters — snapshots of nested objects and older snapshots',
     expect(older.small).toBe(small);
   });
 });
+
+describe('computed getters — a getter that reads a getter which threw, on snapshots', () => {
+  function createGuarded() {
+    const runs = {strict: 0, safe: 0};
+    class Guarded {
+      ready = false;
+      other = 0;
+
+      get strict(): string {
+        runs.strict++;
+        if (!this.ready) throw new RangeError('not ready');
+        return 'ready';
+      }
+
+      get safe(): string {
+        runs.safe++;
+        try {
+          return this.strict;
+        } catch {
+          return 'fallback';
+        }
+      }
+    }
+    return {store: createClassyStore(new Guarded()), runs};
+  }
+
+  it('leaves its fallback on the next snapshot once the getter it caught can answer', () => {
+    const {store} = createGuarded();
+    const before = snapshot(store);
+    expect(before.safe).toBe('fallback');
+
+    store.ready = true;
+
+    expect(snapshot(store).safe).toBe('ready');
+    expect(before.safe).toBe('fallback');
+  });
+
+  it('is memoized across snapshots again once the getter it read answers', () => {
+    const {store, runs} = createGuarded();
+    expect(snapshot(store).safe).toBe('fallback');
+    store.ready = true;
+    expect(snapshot(store).safe).toBe('ready');
+    const after = {...runs};
+
+    store.other = 1;
+
+    expect(snapshot(store).safe).toBe('ready');
+    expect(runs).toEqual(after);
+  });
+
+  it('runs again on the next snapshot when the getter it read now throws, also if it gave undefined before', () => {
+    class Model {
+      broken = false;
+
+      get inner(): string | undefined {
+        if (this.broken) throw new Error('inner is broken');
+        return undefined;
+      }
+
+      get outer(): string {
+        try {
+          return this.inner ?? 'none';
+        } catch {
+          return 'caught';
+        }
+      }
+    }
+    const store = createClassyStore(new Model());
+    expect(snapshot(store).outer).toBe('none');
+
+    store.broken = true;
+
+    expect(snapshot(store).outer).toBe('caught');
+  });
+
+  it('runs again when the getter it read throws through a getter between them', () => {
+    class Model {
+      ready = false;
+
+      get strict(): string {
+        if (!this.ready) throw new RangeError('not ready');
+        return 'ready';
+      }
+
+      get middle(): string {
+        return `[${this.strict}]`;
+      }
+
+      get safe(): string {
+        try {
+          return this.middle;
+        } catch {
+          return 'fallback';
+        }
+      }
+    }
+    const store = createClassyStore(new Model());
+    expect(snapshot(store).safe).toBe('fallback');
+
+    store.ready = true;
+
+    expect(snapshot(store).safe).toBe('[ready]');
+  });
+});

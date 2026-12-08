@@ -253,6 +253,7 @@ so the first column of both tables holds the commit's subject.
 | perf(internal): keep isPlainObject small enough to inline                                | `.`   |          4,421 |      4,510 |
 | fix(snapshot): keep the memo map nested getters fill, and report a snapshot getter cycle | `.`   |          4,491 |      4,581 |
 | fix(core): use one kind of getter dependency, stamped with its node's version            | `.`   |          4,541 |      4,632 |
+| fix(getters): record a dependency on a getter that threw, on both layers                 | `.`   |          4,573 |      4,665 |
 
 ## Changes to the tooling
 

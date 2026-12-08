@@ -274,6 +274,30 @@ function evaluateComputed(
   }
 }
 
+/**
+ * Read a getter for the getter that is running, and record it for that getter
+ * whether it returns or throws. One that threw is recorded with the version
+ * `NaN`, which no check matches, so the reader runs again after the next
+ * write: a getter that caught the error leaves its fallback once the cause is
+ * gone.
+ */
+function readGetterInGetter(
+  internal: StoreInternal,
+  prop: string | symbol,
+  holder: object,
+  receiver: object,
+): unknown {
+  let value: unknown;
+  let version = Number.NaN;
+  try {
+    value = evaluateComputed(internal, prop, holder, receiver);
+    version = versionOf(value);
+    return value;
+  } finally {
+    recordDep(internal, prop, value, version);
+  }
+}
+
 // ── Public helpers ────────────────────────────────────────────────────────────
 
 /**
@@ -684,12 +708,11 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
       // 1. A getter, own or inherited, is a computed value.
       const holder = accessorHolder(internal, prop);
       if (holder) {
-        // Memoized: evaluate with dependency tracking, return cached if deps unchanged.
-        const value = evaluateComputed(internal, prop, holder, receiver);
-        // Record it for a getter that is running further up.
-        if (trackerStack.length)
-          recordDep(internal, prop, value, versionOf(value));
-        return value;
+        // Memoized: evaluate with dependency tracking, return cached if deps
+        // unchanged. Read by a running getter, it is recorded for that getter.
+        return trackerStack.length
+          ? readGetterInGetter(internal, prop, holder, receiver)
+          : evaluateComputed(internal, prop, holder, receiver);
       }
 
       const value = Reflect.get(_target, prop);

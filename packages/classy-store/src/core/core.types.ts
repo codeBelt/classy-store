@@ -8,7 +8,10 @@
 export type DepEntry = {
   prop: string | symbol;
   value: unknown;
-  /** The version of the store node `value` is, or -1 when it is not one. */
+  /**
+   * The version of the store node `value` is, -1 when it is not one, or `NaN`
+   * for a getter that threw.
+   */
   version: number;
 };
 
