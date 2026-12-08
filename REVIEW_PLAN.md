@@ -350,12 +350,42 @@ commit. Its working results are in `review/stage-4/`.
   figures. It ran while the step 5 helpers loaded the machine (load average
   up to 60), so its Node spreads are wide; every median is inside its
   limit.
-- T-27's helper reported first (`cbab750` on `stage4/t27`). The review
-  keeps it as built; it lands after T-26, with its budget line for
-  `./collections` (755 bytes, +49) and its changeset line.
+- T-25 at `262336c`: a snapshot carries class getters on one derived
+  prototype per class (decision 43). The helper's work was kept; the
+  review added a test and a row of the spec's unspecified table for an
+  assignment to a snapshot, which now reaches a class setter on the
+  prototype. The snapshot getter's tracker records `key in this` and the
+  key list too, so a getter memoized across snapshots stays correct. The
+  main entry is 5,039 bytes (+254, against the spike's 239), budget 5,140.
+  Three alternating rounds against `9da54c9`: the first snapshot 14%
+  faster on Bun and 10% on Node, the rest the same.
+- `a7c254c`: the ceilings of `./svelte` (200 to 225) and `./react/server`
+  (175 to 200) get room for drift, in a commit of their own with the
+  reason in record 0004. What an entry adds is measured with the main
+  entry in one bundle, so it moves when the main entry grows: at T-25 the
+  minified code `./svelte` adds stayed 413 bytes while its gzipped share
+  went from 187 to 200, its ceiling.
+- T-26 at `c8977a6`: a snapshot keeps a cycle (decision 44). Kept as built;
+  the helper moved the version check ahead of the build, so a cached
+  `snapshot()` allocates nothing: 66% faster on Bun and 47% on Node. A
+  snapshot after a write read 6.6% slower on Bun in one quiet set of
+  rounds and 4.6% faster in the next, with a probe that ruled out the map
+  of unfinished snapshots, so it is noise. The React benchmark in two
+  alternating runs against T-25: -0.9% over all cases. The main entry is
+  5,062 bytes (+23), budget 5,164; `./utils` 2,715, budget 2,770.
+- T-27 at `9e3e728`: a tuple stays a tuple in `Snapshot<T>`, collection
+  snapshots have their own types without mutators, and a mutator on a
+  frozen collection throws `frozen-collection` (decision 45). Kept as
+  built, built in parallel with T-25 from `9da54c9`. `./collections` adds
+  755 bytes (+48), budget 771.
+- Step 6 has started: the brief `review/stage-4/briefs/step6.md`, and
+  T-28's helper built the queue whose first round reads the owners
+  (`34ad33d` on `stage4/t28`, from T-26) with the plain queue as a patch.
+  Decision 13 chooses between them by a timing on a quiet machine, which
+  the orchestrating agent takes itself against T-27.
 
-**Next:** review T-25 when its helper reports and bring it in, start T-26's
-helper from it, then land T-26 and T-27, then checkpoint 5.
+**Next:** choose T-28's form from that timing, then checkpoint 5, then
+land T-28, then T-29 to T-31 and checkpoint 6.
 
 The throwaway worktrees of the step 7 fixers are in the scratchpad, on the
 branches `step7/fix-spec`, `step7/fix-records` and `step7/fix-tasks`, which
