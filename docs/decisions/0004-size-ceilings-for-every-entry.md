@@ -290,6 +290,7 @@ so the first column of both tables holds the commit's subject.
 | feat(persist): validate the options of persist() when it is called                               | `./utils`       |          3,104 |      3,167 |
 | feat(persist): make a restore all or nothing                                                     | `./utils`       |          3,111 |      3,174 |
 | feat(persist): flush a pending save on pagehide, and write back only an expiry stamp             | `./utils`       |          3,163 |      3,227 |
+| feat(persist): ignore a storage event from another storage area                                  | `./utils`       |          3,183 |      3,247 |
 
 ## Changes to the tooling
 

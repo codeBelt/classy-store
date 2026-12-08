@@ -240,3 +240,125 @@ describe('a record from another tab is never written back (decision 24)', () => 
     expect(writes).toBe(0);
   });
 });
+
+describe('a storage event from another storage area (decision 25)', () => {
+  const record = (n: number) => JSON.stringify({version: 0, state: {n}});
+  afterEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+  const deliver = (storageArea: Storage | null, newValue: string) =>
+    globalThis.dispatchEvent(
+      new StorageEvent('storage', {key: 'k', newValue, storageArea}),
+    );
+
+  test('with a Storage as storage, an event from another area changes nothing', () => {
+    const store = createClassyStore({n: 0});
+    handles.push(
+      persist(store, {name: 'k', storage: localStorage, syncTabs: true}),
+    );
+    sessionStorage.setItem('k', record(5));
+
+    deliver(sessionStorage, record(5));
+
+    expect(store.n).toBe(0);
+  });
+
+  test('with a Storage as storage, an event from that area is applied', () => {
+    const store = createClassyStore({n: 0});
+    handles.push(
+      persist(store, {name: 'k', storage: localStorage, syncTabs: true}),
+    );
+    localStorage.setItem('k', record(6));
+
+    deliver(localStorage, record(6));
+
+    expect(store.n).toBe(6);
+  });
+
+  test('an event without storageArea is applied', () => {
+    const store = createClassyStore({n: 0});
+    handles.push(
+      persist(store, {name: 'k', storage: localStorage, syncTabs: true}),
+    );
+
+    deliver(null, record(7));
+
+    expect(store.n).toBe(7);
+  });
+
+  test('with a storage that is not a Storage, an event from any area is applied', () => {
+    const store = createClassyStore({n: 0});
+    handles.push(
+      persist(store, {
+        name: 'k',
+        storage: {
+          getItem: (name) => localStorage.getItem(name),
+          setItem: (name, value) => localStorage.setItem(name, value),
+          removeItem: (name) => localStorage.removeItem(name),
+        },
+        syncTabs: true,
+      }),
+    );
+    sessionStorage.setItem('k', record(8));
+
+    deliver(sessionStorage, record(8));
+
+    expect(store.n).toBe(8);
+  });
+
+  test('where there is no Storage, an event with a storageArea is applied', () => {
+    const scope = globalThis as {Storage?: unknown};
+    const {Storage: native} = scope;
+    const store = createClassyStore({n: 0});
+    handles.push(
+      persist(store, {
+        name: 'k',
+        storage: {...storage, getItem: () => null},
+        syncTabs: true,
+      }),
+    );
+    sessionStorage.setItem('k', record(4));
+    const event = new StorageEvent('storage', {
+      key: 'k',
+      newValue: record(4),
+      storageArea: sessionStorage,
+    });
+    scope.Storage = undefined;
+    try {
+      globalThis.dispatchEvent(event);
+    } finally {
+      scope.Storage = native;
+    }
+
+    expect(store.n).toBe(4);
+  });
+
+  test('the removal of the record in another area does not let a blocked handle write', async () => {
+    localStorage.setItem('k', JSON.stringify({version: 2, state: {n: 9}}));
+    const store = createClassyStore({n: 0});
+    handles.push(
+      persist(store, {
+        name: 'k',
+        storage: localStorage,
+        version: 1,
+        syncTabs: true,
+        onError: () => {},
+      }),
+    );
+
+    globalThis.dispatchEvent(
+      new StorageEvent('storage', {
+        key: 'k',
+        newValue: null,
+        storageArea: sessionStorage,
+      }),
+    );
+    store.n = 1;
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+    expect(localStorage.getItem('k')).toBe(
+      JSON.stringify({version: 2, state: {n: 9}}),
+    );
+  });
+});

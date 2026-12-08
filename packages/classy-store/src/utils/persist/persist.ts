@@ -549,6 +549,15 @@ export function persist<T extends object>(
   function onStorageEvent(event: StorageEvent): void {
     if (disposed) return;
     if (event.key !== name) return;
+    // An event from another area is about another record, when the areas can
+    // be compared. An event without an area can only come from a script.
+    if (
+      event.storageArea &&
+      event.storageArea !== storage &&
+      typeof Storage !== 'undefined' &&
+      storage instanceof Storage
+    )
+      return;
     // The record was removed: there is nothing left to write over.
     if (event.newValue === null) {
       blocked = null;
