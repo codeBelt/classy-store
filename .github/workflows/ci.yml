@@ -17,6 +17,10 @@ jobs:
         with:
           bun-version: "1.4.4"
       - run: bun install --frozen-lockfile
+      # Reports known advisories in the lockfile; a finding does not fail the run.
+      - name: Dependency advisories (bun audit, report only)
+        run: bun audit
+        continue-on-error: true
       - run: bun run lint
       # A pull request is checked out as a merge of its head into main; the
       # guard judges the branch's own commits, up to the head.
