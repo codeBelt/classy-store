@@ -401,9 +401,12 @@ accesses browser storage only inside the effect. Avoid module-level mutable
 stores or shared in-memory storage adapters on the server, where they can mix
 state across requests.
 
-`skipHydration: true` delays the initial read until `rehydrate()` is called.
-It does not delay writes, and it does not replace snapshot preparation for
-streamed or selective hydration. If no manual timing is needed, omit it and
+`skipHydration: true` delays the initial read until `rehydrate()` is called,
+and with it every write: a handle writes only after it has read, so nothing
+is saved until `rehydrate()` has been called, and a `save()` before it
+rejects. An edit made before then stays in the store, wins for the field it
+changed when the read restores a record, and is saved after the read. It does
+not replace snapshot preparation for streamed or selective hydration. If no manual timing is needed, omit it and
 let the effect's `persist()` call start automatic hydration.
 
 See [React SSR](./REACT_SSR.md), [store scoping](./REACT_SCOPING.md), and
@@ -471,6 +474,18 @@ object, synchronously. Validate the versions and shapes your `migrate`
 accepts. Migration and hydration do not automatically rewrite storage; a later
 save writes the configured version.
 
+#### A handle writes only after it has read
+
+Until its first read has settled, a handle saves nothing: with
+`skipHydration` until the first `rehydrate()`, and with a storage that
+returns a promise while the first read is in flight. An edit made before then
+is kept in the store; when the read restores a record, the edit wins for the
+field it changed, the other fields are restored, and the result is saved. A
+`save()` before then is reported as `'write'` and rejects with an `Error`
+carrying `persist-unread`. `clear()` works at any time, and the handle writes
+after it. A read that fails counts as no read, so the handle does not write
+over the record it could not read.
+
 #### Stored records that are not restored
 
 A record that is read and not restored is one of five kinds:
@@ -481,7 +496,7 @@ A record that is read and not restored is one of five kinds:
 | A lower version, no `migrate` | The documented way to drop an old format                                                                                                                                                           | Not used and not reported. The next save replaces it                                        |
 | From a newer version          | Its version is above the configured one                                                                                                                                                            | Reported as `'parse'`. `migrate` is not called. The handle does not write while it is there |
 | Not migrated or not merged    | `migrate`, `merge` or a `deserialize` threw, or `migrate` or `merge` returned a promise or something that is not a plain object                                                                    | Reported as `'parse'`. The handle does not write while it is there                          |
-| Not read                      | The read itself failed                                                                                                                                                                             | Reported as `'read'`                                                                        |
+| Not read                      | The read itself failed                                                                                                                                                                             | Reported as `'read'`. It counts as no read, so the handle does not write                    |
 
 A record whose time has elapsed is expired whatever its version, and is
 treated as expired before its version is looked at.
@@ -635,7 +650,7 @@ try {
 
 An active handle reports failures through `onError` and status before rejecting with the original error. `onError(error, operation, handle)` receives the handle as its third argument; with a synchronous storage a report from the first read comes before `persist()` has returned. Without `onError`, each report is one `console.error` call, in every build: its first argument is `@codebelt/classy-store [persist-failed]: <operation> "<key>"` and its second is the error. An error that `onError` throws is logged with `console.error`.
 
-What a report carries: the value that was thrown when the library did not throw it (the storage's error, the error of a `serialize`, `deserialize`, `migrate` or `merge`, or the `SyntaxError` of `JSON.parse`), and otherwise an `Error` whose message carries a code: `persist-invalid` for a record that parses and has nothing to keep, `persist-newer` for a record of a newer version, and `persist-not-plain` for a `migrate` or `merge` that returned a promise or a value that is not a plain object. The [error codes](./ERRORS.md) page describes each.
+What a report carries: the value that was thrown when the library did not throw it (the storage's error, the error of a `serialize`, `deserialize`, `migrate` or `merge`, or the `SyntaxError` of `JSON.parse`), and otherwise an `Error` whose message carries a code: `persist-invalid` for a record that parses and has nothing to keep, `persist-newer` for a record of a newer version, and `persist-not-plain` for a `migrate` or `merge` that returned a promise or a value that is not a plain object, and `persist-unread` for a `save()` before the first read has settled. The [error codes](./ERRORS.md) page describes each.
 
 `PersistOperation` identifies the failing step. Reading storage uses `'read'`. Decoding JSON, deserializing properties, migrating, merging, and applying restored fields use `'parse'`. Serializing properties, encoding JSON, and writing storage use `'write'`. Removing data uses `'remove'`. Later queued saves can still run after a failure. `rehydrate()` also waits for expired-data removal when `clearOnExpire` is enabled and rejects if that removal fails.
 

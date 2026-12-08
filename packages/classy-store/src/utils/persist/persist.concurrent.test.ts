@@ -323,6 +323,8 @@ describe('persist async operation ordering', () => {
         onError,
       });
       handles.push(handle);
+      // A handle writes only after it has read (decision 21).
+      await handle.rehydrate();
       const first = handle.save();
       store.count = 2;
       await tick();
@@ -366,6 +368,8 @@ describe('persist async operation ordering', () => {
       skipHydration: true,
     });
     handles.push(handle);
+    // A handle writes only after it has read (decision 21).
+    await handle.rehydrate();
     const first = handle.save();
     const second = handle.save();
     handle.dispose();
@@ -399,6 +403,8 @@ describe('persist async operation ordering', () => {
       skipHydration: true,
     });
     handles.push(handle);
+    // A handle writes only after it has read (decision 21).
+    await handle.rehydrate();
     const saving = handle.save();
     const clearing = handle.clear();
     try {
@@ -498,7 +504,7 @@ describe('persist async operation ordering', () => {
 
   test('rehydrates from the result of a previously requested save', async () => {
     const pendingWrite = deferred<void>();
-    let saved = envelope(0);
+    let saved: string | null = null;
     const storage = {
       getItem: mock(() => saved),
       setItem: async (_name: string, value: string) => {
@@ -514,10 +520,14 @@ describe('persist async operation ordering', () => {
       skipHydration: true,
     });
     handles.push(handle);
+    // A handle writes only after it has read (decision 21); another writer
+    // stores an older count afterwards.
+    await handle.rehydrate();
+    saved = envelope(0);
     const saving = handle.save();
     const reading = handle.rehydrate();
     try {
-      expect(storage.getItem).not.toHaveBeenCalled();
+      expect(storage.getItem).toHaveBeenCalledTimes(1);
     } finally {
       pendingWrite.resolve();
       await Promise.all([saving, reading]);
@@ -543,6 +553,8 @@ describe('persist async operation ordering', () => {
       },
     });
     handles.push(handle);
+    // A handle writes only after it has read (decision 21).
+    await handle.rehydrate();
 
     const first = handle.save();
     const second = handle.save();

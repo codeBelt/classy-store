@@ -145,6 +145,15 @@ export function persist<T extends object>(
   let blocked: [unknown] | null = null;
   // Set by a read once the record holds data, so that a later throw blocks.
   let keepRecord = false;
+  // Whether a read has settled: before that, a save could replace a record
+  // nobody has looked at. A read that failed or was superseded does not count.
+  let hasRead = false;
+  // The state a read restores over. Until a read has settled it is the state
+  // at the start of the first read, or at persist() with skipHydration, so an
+  // edit made before then keeps its value.
+  let baseline: Record<string, unknown> | undefined = skipHydration
+    ? (snapshot(proxyStore) as Record<string, unknown>)
+    : undefined;
   let lastError: PersistStatus['lastError'] = null;
   const readStatus = (): PersistStatus => ({
     isHydrated: hydratedFlag,
@@ -251,8 +260,8 @@ export function persist<T extends object>(
   /** Save in the background, unless a read has yet to deliver stored data. */
   function autoSave(): void {
     // Writing now would replace the stored record with defaults before the
-    // read can restore it. Save the merged state once the read settles.
-    if (reading) {
+    // read can restore it. Save the merged state once a read settles.
+    if (reading || !hasRead) {
       saveAfterRead = true;
       return;
     }
@@ -428,9 +437,12 @@ export function persist<T extends object>(
     const isCurrent = () => !disposed && request === hydrationRequest;
     reading++;
     try {
-      // Stored fields are restored over this state. A field edited after this
-      // point keeps its newer local value; every other field is still restored.
-      const baseline = snapshot(proxyStore) as Record<string, unknown>;
+      // Stored fields are restored over the state at the start of this read,
+      // or of the first one until a read has settled. A field edited after
+      // that point keeps its newer local value; every other field is restored.
+      if (hasRead || !baseline)
+        baseline = snapshot(proxyStore) as Record<string, unknown>;
+      const restoreOver = baseline;
       let raw: string | null | PromiseLike<string | null>;
       try {
         // A read requested after save()/clear() observes those operations' results.
@@ -448,6 +460,7 @@ export function persist<T extends object>(
       // Cleanup or a newer request can supersede an in-flight read. Obsolete
       // data must not replace current state or clear newer stored data.
       if (!isCurrent()) return;
+      hasRead = true;
       if (raw !== null) {
         // A debounced local write may be pending from a mutation issued
         // before the data arrived. Fold it into the save that follows the
@@ -455,7 +468,7 @@ export function persist<T extends object>(
         if (debounceTimer !== undefined) saveAfterRead = true;
         let expired: boolean;
         try {
-          expired = applyPersistedState(raw as string, baseline);
+          expired = applyPersistedState(raw as string, restoreOver);
         } catch (error) {
           // Set before the report, so that a clear() in onError unblocks.
           blocked = keepRecord ? [error] : null;
@@ -511,6 +524,7 @@ export function persist<T extends object>(
     cancelPendingSave();
     // Suppress writes triggered by mutations from this apply, otherwise
     // tabs ping-pong storage events forever.
+    hasRead = true;
     try {
       const expired = applyPersistedState(event.newValue);
       blocked = null;
@@ -565,8 +579,14 @@ export function persist<T extends object>(
 
     async save() {
       assertActive();
-      // Nothing is written over a record this handle must keep.
-      if (blocked) fail(blocked[0], 'write');
+      // Nothing is written before a read, or over a record that must be kept.
+      if (!hasRead || blocked)
+        fail(
+          blocked
+            ? blocked[0]
+            : new Error(codedMessage('persist-unread', name)),
+          'write',
+        );
       // Cancel pending debounce and write immediately.
       saveAfterRead = false;
       cancelPendingSave();
@@ -579,6 +599,7 @@ export function persist<T extends object>(
       saveAfterRead = false;
       clearedVersion = getVersion(proxyStore);
       // Storage is empty from here on, so this handle may write again.
+      hasRead = true;
       blocked = null;
       cancelPendingSave();
       await enqueueStorageMutation(() => storage.removeItem(name), 'remove');

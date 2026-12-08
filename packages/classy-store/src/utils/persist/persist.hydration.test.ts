@@ -276,7 +276,7 @@ describe('persist hydration with local edits', () => {
     expect(store.fontSize).toBe(14);
   });
 
-  test('an explicit save during a slow read keeps the saved state', async () => {
+  test('an explicit save during a slow first read rejects, and the record read is restored', async () => {
     const read = deferred<string | null>();
     const writes: string[] = [];
     const store = createClassyStore({theme: 'light'});
@@ -292,16 +292,16 @@ describe('persist hydration with local edits', () => {
     });
     handles.push(handle);
 
-    await handle.save();
-    expect(writes).toEqual([stored({theme: 'light'})]);
+    // Decision 21: save() does not replace a record nobody has read.
+    await expect(handle.save()).rejects.toThrow('[persist-unread]');
+    expect(writes).toEqual([]);
 
-    // The older record arrives after the save and must not replace it.
     read.resolve(stored({theme: 'dark'}));
     await handle.hydrated;
     await tick();
 
-    expect(store.theme).toBe('light');
-    expect(writes).toHaveLength(1);
+    expect(store.theme).toBe('dark');
+    expect(writes).toHaveLength(0);
   });
 });
 

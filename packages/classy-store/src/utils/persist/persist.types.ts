@@ -101,6 +101,7 @@ export type PersistOptions<T extends object> = {
   /**
    * If true, do NOT hydrate automatically on init.
    * You must call `handle.rehydrate()` manually (e.g., in a `useEffect` for SSR).
+   * Nothing is saved until then: a handle writes only after it has read.
    * Default: false.
    */
   skipHydration?: boolean;
@@ -183,10 +184,14 @@ export type PersistHandle = UtilityStatusSource<PersistStatus> & {
   /** Whether a hydration attempt has settled, including failures or skipped results. */
   readonly isHydrated: boolean;
 
-  /** Save current state after earlier writes, bypassing debounce. Rejects on failure or disposal. */
+  /**
+   * Save current state after earlier writes, bypassing debounce. Rejects on
+   * failure or disposal, before the first read has settled, and while the
+   * stored record is one this handle must not write over.
+   */
   save: () => Promise<void>;
 
-  /** Cancel auto-saves and remove data after earlier writes. Rejects on failure or disposal. */
+  /** Cancel auto-saves and remove data after earlier writes. Works at any time; afterwards the handle writes again. Rejects on failure or disposal. */
   clear: () => Promise<void>;
 
   /** Re-read after prior writes. Rejects on failure or disposal; ignores superseded reads. */

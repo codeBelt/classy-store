@@ -776,6 +776,6 @@ const handle = persist(todoStore, {
 // Opt into cross-tab sync with syncTabs: true when using localStorage.
 ```
 
-The persist utility supports per-property transforms (for `Date`, `ReactiveMap`, etc.), debounced writes, schema versioning with migration, merge strategies, TTL expiration (`expireIn`), manual hydration timing, and cross-tab synchronization. `skipHydration` delays reads only; for SSR, access browser storage in an effect and prepare the initial store snapshot as described in the [SSR guide](./REACT_SSR.md).
+The persist utility supports per-property transforms (for `Date`, `ReactiveMap`, etc.), debounced writes, schema versioning with migration, merge strategies, TTL expiration (`expireIn`), manual hydration timing, and cross-tab synchronization. `skipHydration` delays the first read, and every save until it; for SSR, access browser storage in an effect and prepare the initial store snapshot as described in the [SSR guide](./REACT_SSR.md).
 
 For the full walkthrough, see the **[Persist Tutorial](./PERSIST_TUTORIAL.md)**.

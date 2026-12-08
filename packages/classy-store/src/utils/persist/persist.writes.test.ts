@@ -27,6 +27,8 @@ describe('persist writes and removals', () => {
         storage,
       });
       handles.push(handle);
+      // A handle writes only after it has read (decision 21).
+      await handle.rehydrate();
       await handle.save();
       await tick(); // The first write has settled completely.
 

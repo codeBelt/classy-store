@@ -81,6 +81,8 @@ describe('persist public API', () => {
         onError,
       });
       handles.push(handle);
+      // A handle writes only after it has read (decision 21).
+      await handle.rehydrate();
       store.count = 1;
       await new Promise<void>((resolve) => setTimeout(resolve, debounce + 20));
       expect(onError).toHaveBeenCalledTimes(1);
@@ -176,6 +178,8 @@ describe('persist public API', () => {
         skipHydration: true,
       });
       handles.push(handle);
+      // A handle writes only after it has read (decision 21).
+      await handle.rehydrate();
       const issued = handle.save();
       const queued = handle[method]().catch((error: unknown) => error);
       handle.dispose();
@@ -202,6 +206,8 @@ describe('persist public API', () => {
       onError,
     });
     handles.push(handle);
+    // A handle writes only after it has read (decision 21).
+    await handle.rehydrate();
     store.count = 1;
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     store.count = 2;
@@ -256,6 +262,8 @@ describe('persist public API', () => {
         onError,
       });
       handles.push(handle);
+      // A handle writes only after it has read (decision 21).
+      if (method !== 'rehydrate') await handle.rehydrate();
       await expect(handle[method]()).rejects.toBe(failure);
       expect(onError).toHaveBeenCalledTimes(1);
       expect(handle.getSnapshot().lastError).toEqual({
@@ -344,6 +352,8 @@ describe('persist public API', () => {
       },
     });
     handles.push(handle);
+    // A handle writes only after it has read (decision 21).
+    await handle.rehydrate();
     await expect(handle.save()).rejects.toBe(failure);
     expect(handle.getSnapshot().lastError?.operation).toBe('write');
     expect(setItem).not.toHaveBeenCalled();
@@ -364,6 +374,8 @@ describe('persist public API', () => {
       skipHydration: true,
     });
     handles.push(handle);
+    // A handle writes only after it has read (decision 21).
+    await handle.rehydrate();
     const failedSave = handle.save().catch((error: unknown) => error);
     const nextSave = handle.save();
     expect(setItem).toHaveBeenCalledTimes(1);

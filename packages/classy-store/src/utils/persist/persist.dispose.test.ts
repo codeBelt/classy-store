@@ -51,6 +51,8 @@ describe('persist after dispose', () => {
       storage: {getItem: () => null, setItem, removeItem: () => {}},
     });
     handles.push(handle);
+    // A handle writes only after it has read (decision 21).
+    await handle.rehydrate();
     await expect(handle.save()).rejects.toBe(failure);
     const saving = handle.save();
     handle.dispose();
@@ -99,6 +101,8 @@ describe('persist after dispose', () => {
       storage: {getItem: () => null, setItem: () => write.promise, removeItem},
     });
     handles.push(handle);
+    // A handle writes only after it has read (decision 21).
+    await handle.rehydrate();
     const saving = handle.save();
     handle.dispose();
 

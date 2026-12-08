@@ -179,6 +179,19 @@ corrected release can still read it.
 Return a plain object, synchronously. `migrate` cannot be `async`: do the
 asynchronous work before `persist()` is called.
 
+## `persist-unread`
+
+`save()` was called on a `persist()` handle before its first read had
+settled: with `skipHydration` before the first `rehydrate()`, or while the
+first read of a storage that returns a promise is in flight. A handle writes
+only after it has read, so that it never replaces a record nobody has looked
+at. It is an `Error` reported as `'write'`, and `save()` rejects with it; the
+text is the storage key. Nothing is written.
+
+Call `rehydrate()` first, or wait for `handle.hydrated`. Edits made before
+the read are kept in the store and saved after it. `clear()` works at any
+time.
+
 ## What 1.0 does not catch
 
 These mistakes are silent in 1.0. Each one is described in the guides; a

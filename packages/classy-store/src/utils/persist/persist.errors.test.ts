@@ -66,6 +66,8 @@ describe('persistence error propagation', () => {
         onError,
       });
       handles.push(handle);
+      // A handle writes only after it has read (decision 21).
+      if (method === 'save') await handle.rehydrate();
       try {
         await expect(handle[method]()).rejects.toBe(failure);
         expect(logged).toHaveBeenCalledWith(reporting);
@@ -93,6 +95,8 @@ describe('persistence error propagation', () => {
       onError,
     });
     handles.push(handle);
+    // A handle writes only after it has read (decision 21).
+    await handle.rehydrate();
     const saving = handle.save().catch((error: unknown) => error);
     const clearing = handle.clear().catch((error: unknown) => error);
     handle.dispose();
@@ -191,6 +195,8 @@ describe('persistence error propagation', () => {
       onError,
     });
     handles.push(handle);
+    // A handle writes only after it has read (decision 21).
+    await handle.rehydrate();
     store.count = 4;
     await tick();
     expect(onError).toHaveBeenCalledTimes(1);

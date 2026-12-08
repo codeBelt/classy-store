@@ -560,6 +560,8 @@ describe('persist and a snapshot of a class with getters', () => {
     };
     const store = createClassyStore(new Cart());
     const handle = persist(store, {name: 'cart', skipHydration: true, storage});
+    // A handle writes only after it has read (decision 21).
+    await handle.rehydrate();
     await handle.save();
     handle.dispose();
 

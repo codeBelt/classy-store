@@ -159,6 +159,8 @@ describe('persist debounce and reads', () => {
       skipHydration: true,
     });
     handles.push(handle);
+    // A handle writes only after it has read (decision 21).
+    await handle.rehydrate();
     store.count = 1;
     await tick();
     clock.advance(100);
@@ -172,8 +174,46 @@ describe('persist debounce and reads', () => {
     expect(memory.writes).toHaveLength(1);
   });
 
+  test('a save() before the first read cancels no debounced save, and the edit wins at the read and is saved', async () => {
+    const clock = fakeClock();
+    const record = stored({count: 7, other: 'a'});
+    const written: string[] = [];
+    const store = createClassyStore({count: 0, other: ''});
+    const handle = persist(store, {
+      name: 'draft',
+      debounce: 100,
+      skipHydration: true,
+      onError: () => {},
+      storage: {
+        getItem: () => record,
+        setItem: (_name, value) => {
+          written.push(value);
+        },
+        removeItem: () => {},
+      },
+    });
+    handles.push(handle);
+    store.count = 1;
+    await tick();
+    expect(clock.pending).toBe(1);
+
+    // Decision 21: nothing is written before a read, so save() rejects.
+    await expect(handle.save()).rejects.toThrow('[persist-unread]');
+    expect(clock.pending).toBe(1);
+    clock.advance(100);
+    expect(written).toHaveLength(0);
+
+    await handle.rehydrate();
+    await tick();
+    clock.advance(100);
+
+    // The edit made before the first read wins for its field.
+    expect(store.count).toBe(1);
+    expect(store.other).toBe('a');
+    expect(statesOf(written)).toEqual([{count: 1, other: 'a'}]);
+  });
+
   test.each([
-    {trigger: 'save()', writes: 1},
     {trigger: 'clear()', writes: 0},
     {trigger: 'a record from another tab', writes: 0},
   ])(
@@ -201,9 +241,7 @@ describe('persist debounce and reads', () => {
       await tick();
       expect(clock.pending).toBe(1);
 
-      if (trigger === 'save()') {
-        await handle.save();
-      } else if (trigger === 'clear()') {
+      if (trigger === 'clear()') {
         await handle.clear();
       } else {
         globalThis.dispatchEvent(
@@ -233,6 +271,8 @@ describe('persist debounce and reads', () => {
       syncTabs: true,
     });
     handles.push(handle);
+    // A handle writes only after it has read (decision 21).
+    await handle.rehydrate();
     store.count = 1;
     await tick();
 

@@ -118,6 +118,8 @@ describe('persist record expiry', () => {
       skipHydration: true,
     });
     handles.push(writer);
+    // A handle writes only after it has read (decision 21).
+    await writer.rehydrate();
     await writer.save();
 
     const store = createClassyStore({count: 0});
@@ -174,6 +176,8 @@ describe('persist explicit properties', () => {
       properties: ['count', 'doubled', 'tail'],
     });
     handles.push(writer);
+    // A handle writes only after it has read (decision 21).
+    await writer.rehydrate();
     await writer.save();
     expect(backing.saved).toBe(
       '{"version":0,"state":{"count":1,"doubled":2,"tail":0}}',
@@ -217,6 +221,8 @@ describe('persist properties entries that are neither a key nor a full transform
         properties: ['count', entry as 'count'],
       });
       handles.push(handle);
+      // A handle writes only after it has read (decision 21).
+      await handle.rehydrate();
 
       await handle.save();
 

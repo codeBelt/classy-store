@@ -1823,13 +1823,13 @@ describe('persist()', () => {
   // ── Race conditions ────────────────────────────────────────────────────
 
   describe('race conditions', () => {
-    it('rehydrate cancels a pending debounced write so loaded state wins', async () => {
+    it('the first rehydrate keeps an edit made before it, and the debounced save writes it once', async () => {
       const storage = createMockStorage();
       storage.data.set(
         'test',
-        JSON.stringify({version: 0, state: {count: 100}}),
+        JSON.stringify({version: 0, state: {count: 100, other: 1}}),
       );
-      const s = createClassyStore({count: 0});
+      const s = createClassyStore({count: 0, other: 0});
       // Mutate first; the debounce timer holds the (locally) newer value.
       const handle = persist(s, {
         name: 'test',
@@ -1843,13 +1843,14 @@ describe('persist()', () => {
 
       await handle.rehydrate();
 
-      // After rehydration: store reflects loaded value, and the pending
-      // debounce timer must NOT fire and overwrite storage with count=5.
-      expect(s.count).toBe(100);
+      // Decision 21: an edit made before the first read wins for its field;
+      // the other fields are restored.
+      expect(s.count).toBe(5);
+      expect(s.other).toBe(1);
 
       await wait(1100);
       const storedNow = JSON.parse(storage.data.get('test') ?? '{}');
-      expect(storedNow.state.count).toBe(100);
+      expect(storedNow.state).toEqual({count: 5, other: 1});
     });
 
     it('cross-tab event cancels a pending debounced write', async () => {
