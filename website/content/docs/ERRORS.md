@@ -76,6 +76,32 @@ Make the subscriber stop writing once the state is right, for example
 hears of its own write once, so the loop ends at the first call that writes
 nothing. For a value that follows other fields, a getter is often simpler.
 
+## `batch-async`
+
+`batch()` was given a native `async` function. It is a `TypeError`, thrown
+before the function is called, so nothing is written. `batch()` groups only
+the writes made before its callback returns, and an `async` function returns
+at its first `await`: the writes after it would each notify on their own,
+after `batch()` returned. TypeScript refuses such a callback already; this
+check catches one held under a type that hides it, such as `() => void`, or
+passed from JavaScript.
+
+Make the writes in two synchronous steps, and await between them:
+
+```ts
+batch(() => {
+  store.loading = true;
+});
+const data = await load();
+batch(() => {
+  store.data = data;
+  store.loading = false;
+});
+```
+
+A store method does the same: an `async` method is a transaction up to its
+first `await`.
+
 ## `vue-no-scope`
 
 The Vue `useClassyStore()` was called with no active effect scope, so its

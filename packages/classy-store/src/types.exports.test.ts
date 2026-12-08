@@ -21,6 +21,12 @@ import {
   withHistory,
 } from './utils/index';
 
+/** The parameter type of `batch()`, which the entry does not export. */
+type Synchronous<T> =
+  T extends PromiseLike<unknown>
+    ? 'batch() groups only synchronous writes, so its callback must not return a promise'
+    : T;
+
 describe('public entry point types', () => {
   test('the core entry exports its functions with stable signatures', () => {
     const store = createClassyStore({count: 0, user: {name: 'Ada'}});
@@ -34,9 +40,13 @@ describe('public entry point types', () => {
       () => void
     >();
     expectTypeOf(shallowEqual).toEqualTypeOf<<T>(a: T, b: T) => boolean>();
-    expectTypeOf(batch).toEqualTypeOf<<T>(run: () => T) => T>();
+    expectTypeOf(batch).toEqualTypeOf<<T>(run: () => Synchronous<T>) => T>();
     expectTypeOf(batch(() => store.count)).toEqualTypeOf<number>();
-    expectTypeOf(batch(async () => 'done')).toEqualTypeOf<Promise<string>>();
+    // A callback that returns a promise must return this text, so it fails.
+    const refused = {} as Parameters<typeof batch<Promise<string>>>[0];
+    expectTypeOf(
+      refused,
+    ).returns.toEqualTypeOf<'batch() groups only synchronous writes, so its callback must not return a promise'>();
   });
 
   test('PROXYABLE is a symbol that a class can use as a static key', () => {

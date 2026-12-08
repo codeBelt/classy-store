@@ -574,14 +574,24 @@ function isClassOrMethod(fn: object): boolean {
 }
 
 /**
+ * What the callback of `batch()` may return: anything but a promise, whose
+ * writes after an `await` the transaction would not cover. Not exported.
+ */
+type Synchronous<T> =
+  T extends PromiseLike<unknown>
+    ? 'batch() groups only synchronous writes, so its callback must not return a promise'
+    : T;
+
+/**
  * Run several writes as one transaction. Use it for a loop or a group of direct
  * writes made outside a store method: synchronous subscribers, which includes
  * every framework binding, are notified once when `run` returns or throws,
  * instead of once per write. Store methods and array operations are
  * transactions already. Calls nest; the outermost one notifies.
  *
- * Only the synchronous part of `run` is covered. A write made after an `await`
- * happens once `batch()` has already returned, and notifies on its own.
+ * Only synchronous writes are grouped, so `run` must not return a promise: the
+ * type refuses one, and a native `async` function throws `batch-async` before
+ * it is called.
  *
  * @param run - Performs the writes. Its return value is passed through.
  * @returns Whatever `run` returns.
@@ -593,10 +603,18 @@ function isClassOrMethod(fn: object): boolean {
  * });
  * ```
  */
-export function batch<T>(run: () => T): T {
+export function batch<T>(run: () => Synchronous<T>): T {
+  // Refused before it runs: the writes after an `await` would notify one by
+  // one, after `batch()` returned.
+  if (
+    (run as {[Symbol.toStringTag]?: unknown})[Symbol.toStringTag] ===
+    'AsyncFunction'
+  ) {
+    throw new TypeError(codedMessage('batch-async'));
+  }
   transactionDepth++;
   try {
-    return run();
+    return run() as T;
   } finally {
     settleTransaction();
   }

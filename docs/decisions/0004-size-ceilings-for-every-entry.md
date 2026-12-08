@@ -281,6 +281,7 @@ so the first column of both tables holds the commit's subject.
 | feat(core): deliver through one queue, with a bound                                       | `.`             |          5,200 |      5,304 |
 | feat(core): guard the report of a subscriber's error, and catch a rejection               | `.`             |          5,228 |      5,333 |
 | feat(core): make a setter a transaction                                                   | `.`             |          5,247 |      5,352 |
+| feat(core): refuse a promise in batch() by its type, and an async function when it runs   | `.`             |          5,276 |      5,382 |
 
 ## Changes to the tooling
 

@@ -238,7 +238,7 @@ batch(() => {
 }); // one notification, not one per row
 ```
 
-`batch()` returns its callback's result and nests with store methods and with other batches; the outermost call notifies.
+`batch()` returns its callback's result and nests with store methods and with other batches; the outermost call notifies. Its callback must be synchronous: `batch(async () => { ... })` does not compile, and a native `async` function throws [`batch-async`](./ERRORS.md#batch-async) before it runs, because the writes after an `await` would land after `batch()` returned. Await between two batches instead.
 
 An `async` method is a transaction up to its first `await`. Each write after an `await` notifies on its own unless it happens inside another method call, which lets loading and result states appear separately. See [Async Patterns](#async-patterns) below.
 

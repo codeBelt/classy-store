@@ -449,21 +449,80 @@ describe('batch()', () => {
     expect(listener).not.toHaveBeenCalled();
   });
 
-  test('covers only the synchronous part of an async callback', async () => {
+  test('refuses by its type a callback that returns a promise', () => {
+    const store = createClassyStore({loading: false});
+    const save = () => Promise.resolve();
+    // Read by the compiler only: never called.
+    const refused = () => {
+      // @ts-expect-error An async callback's writes after an await are not grouped.
+      batch(async () => {
+        store.loading = true;
+      });
+      // @ts-expect-error A callback that returns a promise is refused as well.
+      batch(() => {
+        store.loading = true;
+        return save();
+      });
+    };
+
+    expect(refused).toBeInstanceOf(Function);
+    expect(store.loading).toBe(false);
+  });
+
+  test('throws batch-async for an async function its type does not show, before anything is written', async () => {
     const store = createClassyStore({loading: false, data: ''});
     const listener = mock(() => {});
     subscribe(store, listener, {sync: true});
-
-    const pending = batch(async () => {
+    // An async function held under a type that hides it, as JavaScript does.
+    const run: () => void = async () => {
       store.loading = true;
       await Promise.resolve();
       store.data = 'ready';
       store.loading = false;
+    };
+
+    expect(() => batch(run)).toThrow(
+      new TypeError('@codebelt/classy-store [batch-async]'),
+    );
+    await Promise.resolve();
+
+    expect(store.loading).toBe(false);
+    expect(store.data).toBe('');
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  test('accepts at run time a callback that returns a promise without being async, and groups its writes', async () => {
+    const store = createClassyStore({loading: false, saving: false});
+    const listener = mock(() => {});
+    subscribe(store, listener, {sync: true});
+    const saved = Promise.resolve('saved');
+    // The second shape, as a JavaScript caller passes it.
+    const run: () => unknown = () => {
+      store.loading = true;
+      store.saving = true;
+      return saved;
+    };
+
+    const result = batch(run);
+
+    expect(result).toBe(saved);
+    expect(await result).toBe('saved');
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  test('accepts a mock function of the test runner', () => {
+    const store = createClassyStore({a: 0, b: 0});
+    const listener = mock(() => {});
+    subscribe(store, listener, {sync: true});
+    const run = mock(() => {
+      store.a = 1;
+      store.b = 1;
+      return 'done';
     });
 
+    expect(batch(run)).toBe('done');
+    expect(run).toHaveBeenCalledTimes(1);
     expect(listener).toHaveBeenCalledTimes(1);
-    await pending;
-    expect(listener).toHaveBeenCalledTimes(3);
   });
 
   test('batched subscribers still receive one notification per microtask', async () => {
