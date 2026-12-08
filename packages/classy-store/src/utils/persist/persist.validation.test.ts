@@ -137,6 +137,22 @@ describe('persist record expiry', () => {
 });
 
 describe('persist default properties', () => {
+  test('an own getter of an object literal is not saved', async () => {
+    const backing = recordStorage();
+    const store = createClassyStore({
+      count: 1,
+      get double() {
+        return this.count * 2;
+      },
+    });
+    handles.push(persist(store, {name: 'draft', storage: backing.storage}));
+
+    store.count = 2;
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+    expect(backing.saved).toBe('{"version":0,"state":{"count":2}}');
+  });
+
   test('a stored value does not replace a method held as an own property', async () => {
     const store = createClassyStore({
       count: 0,

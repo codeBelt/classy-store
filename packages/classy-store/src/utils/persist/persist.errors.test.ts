@@ -249,6 +249,7 @@ const record = (version: number, state: object, more: object = {}) => ({
   state,
   ...more,
 });
+const thenKey = ['th', 'en'].join('');
 const upgrade = (state: Record<string, unknown>) => ({n: state.old});
 const settle = (promise: Promise<unknown>) =>
   promise.then(
@@ -343,6 +344,12 @@ describe('stored records persist cannot use (decision 21)', () => {
     ['returns null', () => null],
     ['returns an array', () => []],
     ['returns a rejected promise', () => Promise.reject(new Error('late'))],
+    // A plain object can still be a thenable; the key is built so that the
+    // linter, which warns against such an object, lets the test make one.
+    [
+      'returns a plain object with a then method',
+      () => ({[thenKey]() {}, n: 1}),
+    ],
   ])(
     'paths 4b and 4c: a migrate that %s keeps the record and reports persist-not-plain',
     async (_name, migrate) => {

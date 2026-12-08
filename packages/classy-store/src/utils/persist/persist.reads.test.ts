@@ -356,6 +356,35 @@ describe('a handle writes only after it has read (decision 21)', () => {
     expect(box.saved).toBe(record(0, {n: 1}));
   });
 
+  test('a save() during a later read replaces the save an edit made meanwhile was waiting for', async () => {
+    const read = deferred<string | null>();
+    let reads = 0;
+    const writes: string[] = [];
+    const store = createClassyStore({count: 0});
+    const handle = persist(store, {
+      name: 'k',
+      storage: {
+        getItem: () => (reads++ === 0 ? null : read.promise),
+        setItem: (_name: string, value: string) => {
+          writes.push(value);
+        },
+        removeItem: () => {},
+      },
+    });
+    handles.push(handle);
+
+    const rereading = handle.rehydrate();
+    store.count = 3;
+    await tick(); // The edit waits for the read before it is saved.
+    await handle.save();
+    read.resolve(record(0, {count: 1}));
+    await rereading;
+    await tick();
+
+    expect(store.count).toBe(3);
+    expect(writes).toEqual([record(0, {count: 3})]);
+  });
+
   test('clear() works before the first read, and the handle writes after it', async () => {
     const box = backing(record(0, {n: 7}));
     const store = createClassyStore({n: 0});

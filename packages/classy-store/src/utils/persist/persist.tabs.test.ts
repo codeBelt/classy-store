@@ -169,6 +169,7 @@ describe('a record from another tab (decision 21)', () => {
     older.old = 99;
     await tick();
     expect(backing.saved).toBe(record(2, {n: 4}));
+    await expect(handles[0].save()).rejects.toThrow('[persist-newer]');
   });
 
   test.each([

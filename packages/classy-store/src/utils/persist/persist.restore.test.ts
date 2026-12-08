@@ -1,4 +1,4 @@
-import {afterEach, describe, expect, mock, test} from 'bun:test';
+import {afterEach, describe, expect, mock, spyOn, test} from 'bun:test';
 import {createClassyStore, snapshot, subscribe} from '../../index';
 import type {PersistHandle} from '../index';
 import {persist, subscribeKey} from '../index';
@@ -211,20 +211,20 @@ describe('a restore is all or nothing (decision 23)', () => {
     expect(snapshot(store)).toEqual({count: 0});
   });
 
-  test('a write that throws rolls back the fields written before it', () => {
-    const data = {a: 0, b: 0, c: 0};
+  test('a write that throws rolls back the fields written before it, touches none after it, and writes nothing back', async () => {
+    const data = {a: 0, b: 0, c: {deep: 0}};
     Object.defineProperty(data, 'b', {value: 0, writable: false});
     const store = createClassyStore(data);
+    const c = store.c;
     const onError = mock(() => {});
-    handles.push(
-      persist(store, {
-        name: 'k',
-        storage: backing(stored({a: 1, b: 2, c: 3})).storage,
-        onError,
-      }),
-    );
+    const box = backing(stored({a: 1, b: 2, c: {deep: 3}}));
+    const setItem = spyOn(box.storage, 'setItem');
+    handles.push(persist(store, {name: 'k', storage: box.storage, onError}));
 
-    expect(snapshot(store)).toEqual({a: 0, b: 0, c: 0});
+    expect(snapshot(store)).toEqual({a: 0, b: 0, c: {deep: 0}});
+    expect(store.c).toBe(c);
+    await tick();
+    expect(setItem).not.toHaveBeenCalled();
     expect(onError).toHaveBeenCalledTimes(1);
     expect(
       ((onError.mock.calls[0] as unknown[])[0] as Error).message,
@@ -259,5 +259,6 @@ describe('a restore is all or nothing (decision 23)', () => {
     );
 
     expect(seen).toEqual([{a: 1, b: 2, c: 3}]);
+    expect(Reflect.ownKeys(store)).toEqual(['a', 'b', 'c']);
   });
 });

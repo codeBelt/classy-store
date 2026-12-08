@@ -1255,6 +1255,10 @@ describe('persist()', () => {
         'a record from another version',
         JSON.stringify({version: 9, state: {count: 42}}),
       ],
+      [
+        'a record of a lower version, with no migrate',
+        JSON.stringify({version: 0, state: {count: 42}}),
+      ],
     ])('clearOnExpire does not remove %s', async (_name, record) => {
       const storage = createMockStorage();
       storage.data.set('test', record);
@@ -1263,8 +1267,10 @@ describe('persist()', () => {
       const handle = persist(s, {
         name: 'test',
         storage,
+        version: 1,
         expireIn: 60_000,
         clearOnExpire: true,
+        onError: () => {},
       });
       await handle.hydrated;
       await tick();

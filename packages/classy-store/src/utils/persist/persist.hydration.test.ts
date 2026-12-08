@@ -151,6 +151,27 @@ describe('persist hydration with local edits', () => {
     expect(store.theme).toBe('dark');
   });
 
+  test('a field deleted during the read stays deleted, even one that held undefined', async () => {
+    const slow = slowStorage(stored({gone: 5, count: 7}));
+    const store = createClassyStore({
+      gone: undefined as number | undefined,
+      count: 0,
+    });
+    const handle = persist(store, {
+      name: 'draft',
+      storage: slow.storage,
+      properties: ['gone', 'count'],
+    });
+    handles.push(handle);
+
+    delete store.gone;
+    slow.release();
+    await handle.hydrated;
+
+    expect(Object.hasOwn(store, 'gone')).toBe(false);
+    expect(store.count).toBe(7);
+  });
+
   test('an edit made while a debounced save is pending is saved after the read', async () => {
     const slow = slowStorage(stored({theme: 'dark', fontSize: 20}));
     const store = createClassyStore({theme: 'light', fontSize: 12});

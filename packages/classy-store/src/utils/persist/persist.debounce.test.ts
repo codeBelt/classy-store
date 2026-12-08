@@ -450,6 +450,26 @@ describe('a pending save is written when the page is hidden (decision 24)', () =
     expect(memory.writes).toEqual([]);
   });
 
+  test('dispose() removes the pagehide listener it added', () => {
+    const added = spyOn(globalThis, 'addEventListener');
+    const removed = spyOn(globalThis, 'removeEventListener');
+    spies.push(added as never, removed as never);
+    const handle = persist(createClassyStore({count: 0}), {
+      name: 'draft',
+      storage: memoryStorage().storage,
+      debounce: 100,
+    });
+    handles.push(handle);
+    const listener = added.mock.calls.find(
+      ([type]) => type === 'pagehide',
+    )?.[1];
+    expect(listener).toBeInstanceOf(Function);
+
+    handle.dispose();
+
+    expect(removed).toHaveBeenCalledWith('pagehide', listener);
+  });
+
   test('without a debounce, no pagehide listener is added', () => {
     const added = spyOn(globalThis, 'addEventListener');
     spies.push(added as never);
@@ -484,5 +504,21 @@ describe('pagehide where the global scope has no listener API', () => {
       scope.addEventListener = addEventListener;
       scope.removeEventListener = removeEventListener;
     }
+  });
+});
+
+describe('a revision is saved once', () => {
+  test('an edit made by an earlier batched subscriber is saved once, not again for its own notification', async () => {
+    const memory = memoryStorage();
+    const store = createClassyStore({count: 0, label: ''});
+    subscribe(store, () => {
+      if (store.label !== `n${store.count}`) store.label = `n${store.count}`;
+    });
+    handles.push(persist(store, {name: 'draft', storage: memory.storage}));
+
+    store.count = 1;
+    await tick();
+
+    expect(statesOf(memory.writes)).toEqual([{count: 1, label: 'n1'}]);
   });
 });

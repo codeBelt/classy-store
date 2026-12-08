@@ -47,8 +47,7 @@ function resolveProperties<T extends object>(
 ): Array<{key: string; transform?: PropertyTransform<T>}> {
   if (properties) {
     return properties.map((entry) => {
-      const transform =
-        typeof entry === 'object' && entry !== null ? entry : undefined;
+      const transform = typeof entry === 'object' ? entry : undefined;
       const key = transform ? transform.key : entry;
       // A transform needs both functions, and a key must name a data field.
       if (
@@ -169,10 +168,10 @@ export function persist<T extends object>(
   // While it is set, nothing is saved.
   let blocked: [unknown] | null = null;
   // Set by a read once the record holds data, so that a later throw blocks.
-  let keepRecord = false;
+  let keepRecord: boolean | undefined;
   // Set by a read of a record of this version that has no expiresAt, when
   // expireIn is finite: the read saves it again, so that it can expire.
-  let stamp = false;
+  let stamp: boolean | undefined;
   // Whether a read has settled: before that, a save could replace a record
   // nobody has looked at. A read that failed or was superseded does not count.
   let hasRead = false;
@@ -328,12 +327,10 @@ export function persist<T extends object>(
 
   /** Schedule a save for a store notification. */
   function scheduleWrite(): void {
-    if (disposed) return;
-    // A preceding subscriber can edit during a batch, scheduling a second
-    // notification for a revision this handle has already queued for saving.
+    // A revision the restore wrote, or that was current at clear(), is not
+    // saved. A disposed handle is no longer subscribed.
     const current = getVersion(proxyStore);
     if (current === skipAutoSaveVersion || current === clearedVersion) return;
-    skipAutoSaveVersion = current;
     queueAutoSave();
   }
 
