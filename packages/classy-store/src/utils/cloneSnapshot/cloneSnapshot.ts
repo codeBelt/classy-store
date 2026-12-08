@@ -1,8 +1,10 @@
 import {
   batch,
+  codedMessage,
   originalSnapshotAccessor,
   originalSnapshotPrototype,
   snapshot,
+  snapshotNode,
 } from '../../storeRuntime';
 import {canProxy, findPropertyDescriptor} from '../internal/internal';
 
@@ -69,42 +71,139 @@ function isDataKey(store: object, key: string): boolean {
 }
 
 /**
+ * Whether `live` takes every write that restoring `state` into it makes: no
+ * key to add when it is not extensible, no read-only key that differs, and no
+ * key that cannot be deleted. It counts the writes the restore makes, so a
+ * key the restore skips is not counted.
+ */
+function canRestoreInPlace(
+  live: object,
+  state: object,
+  fromOutside: boolean,
+): boolean {
+  const refuses = (key: string | number, write: boolean): boolean => {
+    const descriptor = Object.getOwnPropertyDescriptor(live, key);
+    if (!descriptor) return write && !Object.isExtensible(live);
+    return write ? descriptor.writable === false : !descriptor.configurable;
+  };
+  if (Array.isArray(state)) {
+    const now = snapshot(live) as unknown[];
+    // By index, not `Object.keys`: a long list costs no string per row, and
+    // a descriptor only where an element differs.
+    for (let i = 0; i < state.length; i++) {
+      if (!(i < now.length && Object.is(now[i], state[i])) && refuses(i, true))
+        return false;
+    }
+    for (let i = state.length; i < now.length; i++) {
+      if (refuses(i, false)) return false;
+    }
+    return now.length === state.length || !refuses('length', true);
+  }
+  const current = snapshot(live) as Record<string, unknown>;
+  const recorded = state as Record<string, unknown>;
+  for (const key of Object.keys(current)) {
+    if (
+      !Object.hasOwn(recorded, key) &&
+      isDataKey(live, key) &&
+      refuses(key, false)
+    )
+      return false;
+  }
+  for (const key of Object.keys(recorded)) {
+    const has = Object.hasOwn(current, key);
+    if ((fromOutside && !has) || !isDataKey(live, key)) continue;
+    if (!(has && Object.is(current[key], recorded[key])) && refuses(key, true))
+      return false;
+  }
+  return true;
+}
+
+/**
+ * A recorded value as it goes back into the store. The snapshot of an object
+ * that is still live puts back that object, restored in place, wherever else
+ * it now sits; anything else, and an object that would refuse the restore, is
+ * replaced with a mutable copy.
+ */
+function restoreValue(
+  state: unknown,
+  clones: WeakMap<object, object>,
+): unknown {
+  // `snapshotNode` answers `undefined` for a value that is not an object.
+  const live = snapshotNode(state as object)?.proxy;
+  // Entered already in this restore, through a cycle or a second reference:
+  // the copy path finds it in the map.
+  if (!live || clones.has(state as object))
+    return cloneSnapshotValue(state, clones);
+  // Unchanged since it was recorded: nothing below it to write.
+  if (snapshot(live) === state) return live;
+  if (!canRestoreInPlace(live, state as object, false))
+    return cloneSnapshotValue(state, clones);
+  restoreInto(live, state as object, clones, false);
+  return live;
+}
+
+/** Write into `live` what differs from `state`, entering `live` once. */
+function restoreInto(
+  live: object,
+  state: object,
+  clones: WeakMap<object, object>,
+  fromOutside: boolean,
+): void {
+  // A second visit of this state in the same restore returns `live`.
+  clones.set(state, live);
+  if (Array.isArray(state)) {
+    const list = live as unknown[];
+    for (let i = 0; i < state.length; i++) {
+      const value = restoreValue(state[i], clones);
+      if (!Object.is(list[i], value)) list[i] = value;
+    }
+    if (list.length !== state.length) list.length = state.length;
+    return;
+  }
+  const target = live as Record<string, unknown>;
+  const recorded = state as Record<string, unknown>;
+  const current = snapshot(live) as Record<string, unknown>;
+  // A field added after this state was taken did not exist in it.
+  for (const key of Object.keys(current)) {
+    if (!Object.hasOwn(recorded, key) && isDataKey(live, key))
+      delete target[key];
+  }
+  for (const key of Object.keys(recorded)) {
+    const has = Object.hasOwn(current, key);
+    if ((fromOutside && !has) || !isDataKey(live, key)) continue;
+    // An untouched branch still has this exact snapshot. Leaving it alone
+    // keeps its identity, so selectors reading it stay quiet.
+    if (has && Object.is(current[key], recorded[key])) continue;
+    const value = restoreValue(recorded[key], clones);
+    if (!has || !Object.is(target[key], value)) target[key] = value;
+  }
+}
+
+/**
  * Make the data fields of `store` match `state`, in one transaction, without
  * calling an accessor or touching a method. Undo, redo and a DevTools jump
- * share it (decisions 27 and 30). A data field missing from `state` is
- * deleted, a field that still holds the same snapshot is left alone, and every
- * other field is written with a mutable copy of the recorded value.
+ * share it (decisions 27 and 30). It goes down while both sides are
+ * containers and writes only what differs: a data field missing from `state`
+ * is deleted, a branch that still holds the same snapshot is left alone, and
+ * the snapshot of an object that is still live puts that object back,
+ * restored in place. A field that holds the recorded root is restored as the
+ * store (decision 44).
  *
  * @param store - The store proxy to restore.
  * @param state - A snapshot the library recorded, or a state from outside it.
  * @param fromOutside - `state` came from outside the library, such as JSON
  *   the extension sent: it adds no field that the store does not have now.
+ * @throws TypeError `restore-locked` when the store would refuse one of the
+ *   writes, before anything is written.
  */
 export function restoreState(
   store: object,
   state: object,
   fromOutside: boolean,
 ): void {
-  const live = store as Record<string, unknown>;
-  const recorded = state as Record<string, unknown>;
-  const current = snapshot(store) as Record<string, unknown>;
+  // The root cannot be replaced by a copy, so it refuses as a whole.
+  if (!canRestoreInPlace(store, state, fromOutside))
+    throw new TypeError(codedMessage('restore-locked'));
   const clones = new WeakMap<object, object>();
-  // A field that holds the store itself is restored as the store, not as a
-  // copy of it (decision 44).
-  clones.set(recorded, store);
-  batch(() => {
-    // A field added after this state was taken did not exist in it.
-    for (const key of Object.keys(current)) {
-      if (!Object.hasOwn(recorded, key) && isDataKey(store, key))
-        delete live[key];
-    }
-    for (const key of Object.keys(recorded)) {
-      const has = Object.hasOwn(current, key);
-      if ((fromOutside && !has) || !isDataKey(store, key)) continue;
-      // An untouched branch still has this exact snapshot. Leaving it alone
-      // keeps its identity, so selectors reading it stay quiet.
-      if (has && Object.is(current[key], recorded[key])) continue;
-      live[key] = cloneSnapshotValue(recorded[key], clones);
-    }
-  });
+  batch(() => restoreInto(store, state, clones, fromOutside));
 }

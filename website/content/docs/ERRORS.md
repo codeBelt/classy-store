@@ -102,6 +102,20 @@ batch(() => {
 A store method does the same: an `async` method is a transaction up to its
 first `await`.
 
+## `restore-locked`
+
+`undo()` or `redo()` of `withHistory()`, or a DevTools time-travel jump, would
+have to make a write the store itself refuses: a key to add when the store was
+made non-extensible, a read-only key whose value differs, or a key that cannot
+be deleted, for example after `Object.freeze(store)`. It is a `TypeError`,
+thrown before anything is written; the history does not move, and no
+subscriber is told. `devtools()` logs it with `console.error` instead of
+throwing.
+
+A nested object locked the same way does not cause it: it is replaced by an
+unlocked copy. Lock the store after you stop using history on it, or keep the
+locked data in a nested object.
+
 ## `vue-no-scope`
 
 The Vue `useClassyStore()` was called with no active effect scope, so its

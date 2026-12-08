@@ -212,11 +212,12 @@ The restore makes the store's data fields match the state:
 
 1. A data field missing from the state is deleted.
 2. A field that still holds the same snapshot is left alone, so its subscribers and selectors stay quiet.
-3. Every other data field is written with a mutable copy of the state's value.
-4. Getters, setters and methods are skipped: a getter recomputes from the restored data, and no setter is called.
-5. JSON from the extension adds no field that the store does not have, and a `__proto__` key is dropped at every depth.
+3. In a snapshot this session sent, an object that is still live is put back and restored in place, writing only what differs, so a nested store and every untouched row stay the objects they were. A jump sent as JSON restores data, not class instances: it writes a plain copy.
+4. Every other data field is written with a mutable copy of the state's value.
+5. Getters, setters and methods are skipped: a getter recomputes from the restored data, and no setter is called.
+6. JSON from the extension adds no field that the store does not have, and a `__proto__` key is dropped at every depth.
 
-The whole restore is one transaction. It is not sent back as an entry, but an edit made right after it, in the same tick, is. A restore that throws, such as one that has to delete a property that cannot be deleted, is logged with `console.error`; the panel then shows the entry it jumped to until the next entry arrives. A state that is not a JSON object changes nothing.
+The whole restore is one transaction. It is not sent back as an entry, but an edit made right after it, in the same tick, is. A restore that the store refuses, because the store itself was frozen or would refuse one of the writes, writes nothing and is logged with `console.error` as a `TypeError` with the code [`restore-locked`](./ERRORS.md#restore-locked); the panel then shows the entry it jumped to until the next entry arrives. A state that is not a JSON object changes nothing.
 
 The panel's other buttons:
 

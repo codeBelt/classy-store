@@ -628,7 +628,7 @@ history.redo(); // count is 1
 history.dispose();
 ```
 
-Restoring an entry makes the store's data fields match it: changed fields are replaced with mutable copies, top-level fields the entry does not have are deleted, and unchanged fields are left untouched, so selectors reading them do not re-run.
+Restoring an entry makes the store's data fields match it, in one transaction. It goes down into nested objects and arrays and writes only what differs: a field the entry does not have is deleted, an unchanged branch is left untouched, so selectors reading it do not re-run, and an object that is still live is put back and restored in place, so a row a component holds and every untouched row stay the objects they were. An object that was frozen, sealed or given a read-only key after the entry, and would refuse a write, is replaced by an unlocked copy. When the store itself would refuse, `undo()` and `redo()` throw a `TypeError` with the code [`restore-locked`](./ERRORS.md#restore-locked) before anything is written, and the history does not move.
 
 > See the [withHistory Tutorial](./HISTORY_TUTORIAL.md).
 

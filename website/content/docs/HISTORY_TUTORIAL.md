@@ -153,9 +153,22 @@ function withHistory<T extends object>(
 2. **Record:** on each `subscribe()` callback (when not paused), captures a new snapshot, truncates any redo entries after the current pointer, pushes the snapshot, and enforces the limit by shifting from the front.
 3. **Undo:** if the store holds an edit that no notification has recorded yet, records it first. Then decrements the pointer, suppresses recording during restoration, and applies `history[pointer]` back to the store proxy (skipping getters and methods).
 4. **Redo:** increments the pointer and restores `history[pointer]` with the same recording suppression.
-5. **State restoration:** makes the store's data fields match the entry. Keys that resolve to a getter or function on the live store are skipped. A top-level field the entry does not have is deleted. A field whose current snapshot is the entry's own snapshot is left untouched, which keeps its identity and leaves selectors that read it quiet. Every other field is assigned a mutable copy through the proxy. Subscribers observe the resulting mutations.
+5. **State restoration:** makes the store's data fields match the entry, in one transaction, so a synchronous subscriber hears once. Keys that resolve to a getter or function on the live store are skipped. The restore goes down into nested objects and arrays and writes only what differs: a field the entry does not have is deleted, and a branch whose current snapshot is the entry's own snapshot is left untouched, which keeps its identity and leaves selectors that read it quiet. Where the entry holds the snapshot of an object that is still live, that object is put back and restored in place, so a row a component holds, a nested store and every untouched row stay the objects they were. Each object is entered once, so a store that refers to itself is undone like any other. Anything else is assigned a mutable copy through the proxy.
 
 Undo and redo themselves do **not** create new history entries. Restoration does not change the explicit `isPaused` status set by `pause()` and `resume()`.
+
+An object that was frozen, sealed, made non-extensible or given a read-only key
+after the entry, and would refuse one of the restore's writes, is replaced by a
+copy without the lock, its child objects included. The store itself cannot be
+replaced: when it would refuse, `undo()` and `redo()` throw a `TypeError` with
+the code [`restore-locked`](./ERRORS.md#restore-locked) before anything is
+written, and the history does not move.
+
+A history records one store, but the restore follows the object, not the place
+it was recorded in. An object two stores share is undone in both, and the other
+store's subscribers are told once. An object that moved from this store to
+another is put back here and is then held by both; a move between two stores is
+undone by a history on a store that holds both.
 
 Opaque snapshot leaves (for example native `Map`, `Set`, and `Date`) retain
 references, so use replacement updates or reactive collections when those values

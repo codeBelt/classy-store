@@ -96,10 +96,15 @@ export function withHistory<T extends object>(
 
   /** Move to another entry without recording the move itself. */
   function restore(target: number): void {
+    const previous = pointer;
     pointer = target;
     restoring++;
     try {
       restoreState(proxyStore, history[pointer], false);
+    } catch (error) {
+      // A restore the store refuses writes nothing: the history stays put.
+      pointer = previous;
+      throw error;
     } finally {
       recordedVersion = getVersion(proxyStore);
       // The store's batched notification for this restore runs first.

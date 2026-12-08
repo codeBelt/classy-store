@@ -10,6 +10,7 @@ export {
   isTrackingProxy,
   registerTrackingProxy,
   setMethodHook,
+  snapshotNode,
   subscribe,
   unwrap,
 } from './core/core';

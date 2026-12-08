@@ -296,6 +296,7 @@ so the first column of both tables holds the commit's subject.
 | feat(devtools): make a jump exact, through one restore shared with withHistory                   | `./utils`       |          3,545 |      3,616 |
 | feat(devtools): turn it on by default only where NODE_ENV says development                       | `./utils`       |          3,555 |      3,627 |
 | feat(devtools): send the root store's class getter values                                        | `./utils`       |          3,656 |      3,730 |
+| feat(history): restore a nested object in place on undo and time travel                          | `./utils`       |          3,974 |      4,054 |
 
 ## Changes to the tooling
 

@@ -1370,3 +1370,251 @@ describe('devtools: the values of the root store class getters', () => {
     expect(Object.keys(cart)).toEqual(['owner', 'price', 'qty', 'line']);
   });
 });
+
+// ── A jump restores in place (decision 30) ───────────────────────────────────
+
+class Task {
+  done = false;
+
+  constructor(readonly id: string) {}
+
+  toggle() {
+    this.done = !this.done;
+  }
+}
+
+describe('devtools: a jump restores a nested object in place', () => {
+  afterEach(() => {
+    deleteExtension();
+  });
+
+  it('a jump by JSON on a sealed store whose methods are own fields writes the data and keeps every method', () => {
+    const sent = fakeExtension();
+    const store = createClassyStore({
+      count: 0,
+      bump() {
+        this.count++;
+      },
+      reset: () => {},
+    });
+    Object.seal(store);
+    connect(store);
+    const logged = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      dispatch(sent[0], {type: 'JUMP_TO_STATE', actionId: 40}, {count: 3});
+      expect(logged).not.toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
+    }
+    expect(store.count).toBe(3);
+    expect(typeof store.reset).toBe('function');
+    store.bump();
+    expect(store.count).toBe(4);
+  });
+
+  it('a jump by JSON on a store that is not extensible skips a field it does not have, and writes the rest', () => {
+    const sent = fakeExtension();
+    const store = createClassyStore({count: 0});
+    Object.preventExtensions(store);
+    connect(store);
+
+    dispatch(
+      sent[0],
+      {type: 'JUMP_TO_STATE', actionId: 40},
+      {count: 3, added: 1},
+    );
+
+    expect({...store}).toEqual({count: 3});
+  });
+
+  it('a jump by id puts back each row as the store that was made', () => {
+    const sent = fakeExtension();
+    const made = ['a', 'b', 'c'].map((id) => createClassyStore(new Task(id)));
+    const list = createClassyStore({rows: [...made]});
+    connect(list);
+    list.rows[1].toggle();
+    list.rows[1].toggle();
+
+    dispatch(sent[0], {type: 'JUMP_TO_ACTION', actionId: 1}, {});
+
+    expect(list.rows[1].done).toBe(true);
+    list.rows.forEach((row, at) => {
+      expect(row).toBe(made[at]);
+    });
+    expect(Object.isFrozen(list.rows[0])).toBe(false);
+    list.rows[0].toggle();
+    expect(made[0].done).toBe(true);
+  });
+
+  it('a jump by JSON restores rows as data, not as the stores that were made', () => {
+    const sent = fakeExtension();
+    const made = ['a', 'b'].map((id) => createClassyStore(new Task(id)));
+    const list = createClassyStore({rows: [...made]});
+    connect(list);
+
+    dispatch(
+      sent[0],
+      {type: 'JUMP_TO_ACTION', actionId: 40},
+      {rows: [{id: 'a', done: true}]},
+    );
+
+    expect(list.rows).toHaveLength(1);
+    expect(list.rows[0]).not.toBe(made[0]);
+    expect({...list.rows[0]}).toEqual({id: 'a', done: true});
+    expect(Object.getPrototypeOf(list.rows[0])).toBe(Object.prototype);
+  });
+
+  it.each([
+    [
+      '{n: 1, self: store}, n = 2',
+      () => {
+        const store = createClassyStore({n: 1, self: null as unknown});
+        store.self = store;
+        return store as Record<string, unknown>;
+      },
+      (store: Record<string, unknown>) => {
+        store.n = 2;
+      },
+      (store: Record<string, unknown>) => [store.n, store.self === store],
+      [1, true],
+    ],
+    [
+      'a and b refer to each other, a.name = x',
+      () => {
+        type Peer = {name: string; peer: Peer | null};
+        const store = createClassyStore({
+          a: {name: 'a', peer: null} as Peer,
+          b: {name: 'b', peer: null} as Peer,
+        });
+        store.a.peer = store.b;
+        store.b.peer = store.a;
+        return store as unknown as Record<string, unknown>;
+      },
+      (store: Record<string, unknown>) => {
+        (store.a as {name: string}).name = 'x';
+      },
+      (store: Record<string, unknown>, held: Record<string, unknown>) => {
+        const {a, b} = store as Record<string, {peer: unknown; name: string}>;
+        return [a.name, a === held.a, b === held.b, a.peer === b, b.peer === a];
+      },
+      ['a', true, true, true, true],
+    ],
+    [
+      '3 rows, each row.up is the store, rows[1].done = true',
+      () => {
+        const store = createClassyStore({
+          rows: [0, 1, 2].map((id) => ({id, done: false, up: null as unknown})),
+        });
+        for (const row of store.rows) row.up = store;
+        return store as unknown as Record<string, unknown>;
+      },
+      (store: Record<string, unknown>) => {
+        (store.rows as {done: boolean}[])[1].done = true;
+      },
+      (store: Record<string, unknown>, held: Record<string, unknown>) => {
+        const rows = store.rows as {done: boolean; up: unknown}[];
+        return [
+          rows.map((row) => row.done).join(),
+          rows.every((row, at) => row === (held.rows as unknown[])[at]),
+          rows.every((row) => row.up === store),
+        ];
+      },
+      ['false,false,false', true, true],
+    ],
+    [
+      '3 rows, each row.up is the rows array, rows[2].done = true',
+      () => {
+        const store = createClassyStore({
+          rows: [0, 1, 2].map((id) => ({id, done: false, up: null as unknown})),
+        });
+        for (const row of store.rows) row.up = store.rows;
+        return store as unknown as Record<string, unknown>;
+      },
+      (store: Record<string, unknown>) => {
+        (store.rows as {done: boolean}[])[2].done = true;
+      },
+      (store: Record<string, unknown>, held: Record<string, unknown>) => {
+        const rows = store.rows as {done: boolean; up: unknown}[];
+        return [
+          rows.map((row) => row.done).join(),
+          rows.every((row, at) => row === (held.rows as unknown[])[at]),
+          rows.every((row) => row.up === store.rows),
+        ];
+      },
+      ['false,false,false', true, true],
+    ],
+    [
+      '{n, self: store}, self = null breaks the cycle',
+      () => {
+        const store = createClassyStore({n: 1, self: null as unknown});
+        store.self = store;
+        return store as Record<string, unknown>;
+      },
+      (store: Record<string, unknown>) => {
+        store.self = null;
+      },
+      (store: Record<string, unknown>) => [store.self === store],
+      [true],
+    ],
+    [
+      '{n, self: null}, self = store closes the cycle',
+      () =>
+        createClassyStore({n: 1, self: null as unknown}) as Record<
+          string,
+          unknown
+        >,
+      (store: Record<string, unknown>) => {
+        store.self = store;
+      },
+      (store: Record<string, unknown>) => [store.self],
+      [null],
+    ],
+  ])(
+    '%s: a jump to entry 0 by its id returns, with one notification',
+    (_, make, change, read, expected) => {
+      const sent = fakeExtension();
+      const store = make();
+      const held = {
+        a: store.a,
+        b: store.b,
+        rows: [...((store.rows as unknown[]) ?? [])],
+      };
+      connect(store);
+      change(store);
+      const seen = mock(() => {});
+      subscribe(store, seen, {sync: true});
+
+      dispatch(sent[0], {type: 'JUMP_TO_STATE', actionId: 0}, {});
+
+      expect(read(store, held)).toEqual(expected);
+      expect(seen).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('a jump on a frozen root writes nothing, and logs restore-locked', () => {
+    const sent = fakeExtension();
+    const store = createClassyStore({title: 'a', config: {x: 1}});
+    connect(store);
+    store.title = 'b';
+    store.config.x = 2;
+    Object.freeze(store);
+    const seen = mock(() => {});
+    subscribe(store, seen, {sync: true});
+    const logged = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      dispatch(sent[0], {type: 'JUMP_TO_STATE', actionId: 0}, {});
+      dispatch(sent[0], {type: 'JUMP_TO_STATE', actionId: 40}, {title: 'c'});
+      expect(logged).toHaveBeenCalledTimes(2);
+      for (const [error] of logged.mock.calls) {
+        expect(error).toEqual(
+          new TypeError('@codebelt/classy-store [restore-locked]'),
+        );
+      }
+    } finally {
+      logged.mockRestore();
+    }
+    expect(store.title).toBe('b');
+    expect(store.config.x).toBe(2);
+    expect(seen).not.toHaveBeenCalled();
+  });
+});
