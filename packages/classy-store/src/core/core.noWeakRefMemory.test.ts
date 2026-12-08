@@ -47,18 +47,36 @@ describe('what the collector can free in a runtime without WeakRef', () => {
   // Each test builds the objects it expects to be freed inside a helper
   // function, so that no local variable of the test itself refers to them.
 
+  // JavaScriptCore scans the machine stack conservatively, so a stale value
+  // there can keep one object alive however often the collector runs; under
+  // load this test failed once in a run of the unchanged suite. A leak keeps
+  // every object the scenario makes, so a test that expects a collection runs
+  // its scenario again with fresh objects, up to three times, before it fails,
+  // as `core.characterisation.detached.test.ts` does. The scenario runs without
+  // WeakRef, and the real one is put back before the wait.
+  async function collectedIn<T extends {removed: WeakRef<object>}>(
+    make: () => T,
+    tries = 3,
+  ): Promise<[T, boolean]> {
+    for (let attempt = 1; ; attempt++) {
+      removeWeakRef();
+      const run = make();
+      restoreWeakRef();
+      const collected = await isCollected(run.removed);
+      if (collected || attempt === tries) return [run, collected];
+    }
+  }
+
   it('a list that was replaced is collected while a row it held lives on in the store', async () => {
-    removeWeakRef();
-    const store = createClassyStore({rows: [{n: 1}, {n: 2}]});
     const replaceList = () => {
+      const store = createClassyStore({rows: [{n: 1}, {n: 2}]});
       const replaced = store.rows;
       store.rows = replaced.filter((row) => row.n === 1);
-      return new NativeWeakRef(replaced);
+      return {store, removed: new NativeWeakRef(replaced)};
     };
-    const replaced = replaceList();
-    restoreWeakRef();
+    const [{store}, collected] = await collectedIn(replaceList);
 
-    expect(await isCollected(replaced)).toBe(true);
+    expect(collected).toBe(true);
 
     store.rows[0].n = 5;
     expect(snapshot(store)).toEqual({rows: [{n: 5}]});
@@ -82,7 +100,6 @@ describe('what the collector can free in a runtime without WeakRef', () => {
   });
 
   it('a list that left the store while it had a subscriber is freed once that subscriber goes, while a row is held', async () => {
-    removeWeakRef();
     const removeList = () => {
       const store = createClassyStore({rows: [{n: 1}, {n: 2}]});
       const list = store.rows;
@@ -92,10 +109,9 @@ describe('what the collector can free in a runtime without WeakRef', () => {
       unsubscribe();
       return {store, row, removed: new NativeWeakRef(list)};
     };
-    const {store, row, removed} = removeList();
-    restoreWeakRef();
+    const [{store, row}, collected] = await collectedIn(removeList);
 
-    expect(await isCollected(removed)).toBe(true);
+    expect(collected).toBe(true);
     row.n = 3;
     expect(snapshot(row)).toEqual({n: 3});
     expect(snapshot(store)).toEqual({rows: []});
@@ -104,7 +120,6 @@ describe('what the collector can free in a runtime without WeakRef', () => {
   // A suspended row no longer points back at the list it left (decision 3),
   // so holding the row does not hold the list, with or without WeakRef.
   it('a row held from a removed list does not keep that list alive, and still works as a store of its own', async () => {
-    removeWeakRef();
     const removeList = () => {
       const store = createClassyStore({rows: [{n: 1}, {n: 2}]});
       const list = store.rows;
@@ -112,10 +127,9 @@ describe('what the collector can free in a runtime without WeakRef', () => {
       store.rows = [];
       return {store, row, removed: new NativeWeakRef(list)};
     };
-    const {store, row, removed} = removeList();
-    restoreWeakRef();
+    const [{store, row}, collected] = await collectedIn(removeList);
 
-    expect(await isCollected(removed)).toBe(true);
+    expect(collected).toBe(true);
 
     const calls: number[] = [];
     subscribe(row, () => calls.push(row.n), {sync: true});
