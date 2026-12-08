@@ -88,7 +88,10 @@ const noop = () => {};
  * operation `iterations` times and returns something derived from the results,
  * so the engine cannot discard the work.
  *
- * @type {{name: string, about: string, setup: () => (iterations: number) => number}[]}
+ * A row with `awaits` returns a promise of that number, and is timed until it
+ * settles.
+ *
+ * @type {{name: string, about: string, awaits?: boolean, setup: () => (iterations: number) => number | Promise<number>}[]}
  */
 const metrics = [
   {
@@ -357,6 +360,29 @@ const metrics = [
     },
   },
   {
+    name: 'snapshot.task',
+    about: `Take a cached snapshot of ${rowCount} rows, once per task`,
+    // Each snapshot is taken after the microtasks queued before it have run,
+    // so a check that runs once per task runs at every one of them (decision
+    // 36). The await is part of the time.
+    awaits: true,
+    setup() {
+      const counter = new Counter();
+      counter.rows = makeRows();
+      const store = createClassyStore(counter);
+      snapshot(store);
+      const settled = Promise.resolve();
+      return async (iterations) => {
+        let sum = 0;
+        for (let index = 0; index < iterations; index++) {
+          sum += snapshot(store).rows.length;
+          await settled;
+        }
+        return sum;
+      };
+    },
+  },
+  {
     name: 'snapshot.first',
     about: `Create a store of ${rowCount} rows and take its first snapshot`,
     setup() {
@@ -514,15 +540,22 @@ let sink = 0;
 /** Nanoseconds per operation: the median of the samples of one process. */
 async function measure(metric) {
   const run = metric.setup();
-  const time = (iterations) => {
-    const started = performance.now();
-    sink = (sink + run(iterations)) % 1e9;
-    return performance.now() - started;
-  };
+  // A row that awaits is timed until its last await has resumed.
+  const time = metric.awaits
+    ? async (iterations) => {
+        const started = performance.now();
+        sink = (sink + (await run(iterations))) % 1e9;
+        return performance.now() - started;
+      }
+    : (iterations) => {
+        const started = performance.now();
+        sink = (sink + run(iterations)) % 1e9;
+        return performance.now() - started;
+      };
 
   let iterations = 1;
   for (;;) {
-    const elapsed = time(iterations);
+    const elapsed = await time(iterations);
     if (elapsed >= sampleMs) break;
     iterations = Math.ceil(
       iterations * Math.min(100, Math.max(2, (sampleMs * 1.2) / elapsed)),
@@ -532,14 +565,14 @@ async function measure(metric) {
     const until = performance.now() + warmupMs;
     performance.now() < until;
   ) {
-    time(iterations);
+    await time(iterations);
   }
 
   const samples = [];
   for (let sample = 0; sample < samplesPerRun; sample++) {
     // Let queued notifications run outside the timed part.
     await turn();
-    samples.push((time(iterations) * 1e6) / iterations);
+    samples.push(((await time(iterations)) * 1e6) / iterations);
   }
   return median(samples);
 }

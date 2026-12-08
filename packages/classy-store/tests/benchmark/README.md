@@ -41,6 +41,20 @@ lookup there runs a loop over the members:
 - `collection.has.object`: the same with 1,000 objects, found by the raw
   object.
 
+## A row that takes one snapshot per task
+
+`snapshot.task` takes a cached snapshot of the same 1,000-row store as
+`snapshot.afterWrite`, and awaits a resolved promise before the next one. So
+each snapshot is taken after the microtasks queued before it have run, as an
+application takes about one snapshot per store per task. A check that runs
+once per task, such as the development-only `lost-write` report of decision
+record 0036, runs at every snapshot of this row, where every other row pays
+for it once per sample. The await is part of its time.
+
+It is the one row that awaits: each other sample is one synchronous loop in
+one task. The row runs with `NODE_ENV` not set, as every row does, which is
+the development path. Record 0036 compares it with `snapshot.afterWrite`.
+
 ## How it measures
 
 - Each run is a fresh process, so one run's compiled code and heap do not carry
