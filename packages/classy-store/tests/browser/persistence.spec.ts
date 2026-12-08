@@ -92,3 +92,23 @@ test('an older storage event cannot overwrite a newer local save', async ({
     ),
   ).toBe('Newer local save');
 });
+
+test('a debounced save still waiting is written when the page is hidden, and restored on reload', async ({
+  page,
+}) => {
+  await page.goto('/persistence?debounce=60000&key=pagehide-draft');
+  await expectDraft(page, 'Initial');
+  await page.getByLabel('Draft', {exact: true}).fill('Written on pagehide');
+  await expectDraft(page, 'Written on pagehide');
+  expect(await page.evaluate(() => window.persistenceProbe.writes)).toBe(0);
+
+  // Reloading fires a real pagehide; the debounce would wait a minute.
+  await page.reload();
+
+  await expectDraft(page, 'Written on pagehide');
+  expect(
+    await page.evaluate(
+      () => JSON.parse(localStorage.getItem('pagehide-draft') ?? '').state.text,
+    ),
+  ).toBe('Written on pagehide');
+});

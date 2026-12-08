@@ -104,9 +104,11 @@ Triggered by `subscribe(proxy, callback)` firing after each batched mutation:
 2. if disposed or this revision was already saved, restored, or explicitly cleared → return
 3. if debounce > 0:
      cancel existing timer
-     schedule new timer → goto step 4 after delay
+     schedule new timer → goto step 4 after delay (or at once on 'pagehide')
    else:
      goto step 4 immediately
+   if a read is in flight, no read has settled yet, or the stored record is
+   one this handle must not write over → return (the first two save after the read)
 4. snapshot(proxy) → cached snapshot (with ordinary opaque-leaf semantics)
 5. for each key in propKeys:
      read value from snapshot

@@ -170,6 +170,9 @@ export function persist<T extends object>(
   let blocked: [unknown] | null = null;
   // Set by a read once the record holds data, so that a later throw blocks.
   let keepRecord = false;
+  // Set by a read of a record of this version that has no expiresAt, when
+  // expireIn is finite: the read saves it again, so that it can expire.
+  let stamp = false;
   // Whether a read has settled: before that, a save could replace a record
   // nobody has looked at. A read that failed or was superseded does not count.
   let hasRead = false;
@@ -303,6 +306,13 @@ export function persist<T extends object>(
     debounceTimer = undefined;
   }
 
+  /** Write a debounced save that is still waiting, as the page is hidden. */
+  function flushPendingSave(): void {
+    if (debounceTimer === undefined) return;
+    cancelPendingSave();
+    autoSave();
+  }
+
   /** Write after the configured debounce (or immediately if it is 0). */
   function queueAutoSave(): void {
     if (debounceMs <= 0) {
@@ -341,6 +351,7 @@ export function persist<T extends object>(
     baseline = snapshot(proxyStore) as Record<string, unknown>,
   ): boolean {
     keepRecord = false;
+    stamp = false;
     const envelope = JSON.parse(raw) as PersistEnvelope;
     // A record that is not a record holds nothing a release could use.
     const invalid = (): never => {
@@ -373,7 +384,8 @@ export function persist<T extends object>(
       // A version raised with no migrate drops older records, in silence.
       if (!migrate) return false;
       state = plain(migrate(state, storedVersion as number));
-    }
+      // A migrated record is not written back: the first save writes it.
+    } else stamp = expiresAt == null && Number.isFinite(expireIn);
 
     const startVersion = getVersion(proxyStore);
     const current = snapshot(proxyStore) as Record<string, unknown>;
@@ -501,6 +513,8 @@ export function persist<T extends object>(
           fail(error, 'parse');
         }
         blocked = null;
+        // The one write at load, through the ordinary save and its debounce.
+        if (stamp) saveAfterRead = true;
         if (expired && clearOnExpire) {
           const removal = enqueueStorageMutation(
             () => storage.removeItem(name),
@@ -574,6 +588,10 @@ export function persist<T extends object>(
   if (syncTabs) {
     globalThis.addEventListener('storage', onStorageEvent);
   }
+  // A page that is closing gets no later turn for a debounced save. React
+  // Native and servers have no such event.
+  if (debounceMs > 0)
+    globalThis.addEventListener?.('pagehide', flushPendingSave);
 
   // Subscribe to store mutations.
   const unsubscribeFromStore = subscribe(proxyStore, scheduleWrite);
@@ -586,6 +604,8 @@ export function persist<T extends object>(
     cancelPendingSave();
     unsubscribeFromStore();
     if (syncTabs) globalThis.removeEventListener('storage', onStorageEvent);
+    if (debounceMs > 0)
+      globalThis.removeEventListener?.('pagehide', flushPendingSave);
     status.dispose(readStatus());
   }
 

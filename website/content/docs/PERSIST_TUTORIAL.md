@@ -319,7 +319,7 @@ need coordination at the application or adapter level.
 
 ### `expireIn` & `clearOnExpire` (Expiration / TTL)
 
-Use `expireIn` to stamp a time-to-live (in milliseconds) on saved data. Hydration skips an expired payload and preserves the store's current values, which are usually its defaults during initialization. Any stored `expiresAt` timestamp is honored on read, even if the reading handle does not specify `expireIn`.
+Use `expireIn` to stamp a time-to-live (in milliseconds) on saved data. Hydration skips an expired payload and preserves the store's current values, which are usually its defaults during initialization. Any stored `expiresAt` timestamp is honored on read, even if the reading handle does not specify `expireIn`. A record of the configured version without one, saved before `expireIn` was set, is saved again with an `expiresAt` when it is read.
 
 ```ts
 persist(sessionStore, {
@@ -440,6 +440,11 @@ formStore.name = 'John';
 // One write to storage, 500ms after the last mutation.
 ```
 
+A debounced save that is still waiting is written at once when the page is
+hidden (`pagehide`), so closing the tab does not lose it. A synchronous storage
+such as `localStorage` completes that write; an asynchronous one only starts
+it.
+
 ### `version`, `migrate`, & `merge` (Version Migration and Strategies)
 
 When the store's shape changes between releases, versioning and migration prevent data loss:
@@ -480,7 +485,12 @@ written by a newer build of your application: it is reported, `migrate` is not
 called, and this handle does not write over it. `migrate` must return a plain
 object, synchronously. Validate the versions and shapes your `migrate`
 accepts. Migration and hydration do not automatically rewrite storage; a later
-save writes the configured version.
+save writes the configured version, so a user who only looks keeps the old
+record. One thing is written back at load: a record of the configured version
+that has no `expiresAt`, or `null`, read by a handle whose `expireIn` is a
+finite number, is saved again with an `expiresAt`, through the ordinary save
+and its debounce, so that it can expire. A record that arrives from another
+tab is never written back.
 
 #### A handle writes only after it has read
 

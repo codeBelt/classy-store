@@ -520,3 +520,140 @@ describe('when persist() reads (decision 19)', () => {
     expect(handle.isHydrated).toBe(true);
   });
 });
+
+describe('what is written back at load (decision 24)', () => {
+  function counted(initial: string | null) {
+    const box = {
+      saved: initial,
+      writes: 0,
+      storage: {
+        getItem: () => box.saved,
+        setItem: (_name: string, value: string) => {
+          box.writes++;
+          box.saved = value;
+        },
+        removeItem: () => {
+          box.saved = null;
+        },
+      },
+    };
+    return box;
+  }
+
+  test('path 2: a migrated record is not written back at load; the first edit saves it at the new version', async () => {
+    const box = counted(stored({old: 7}, 1));
+    const store = createClassyStore({n: 0});
+    handles.push(
+      persist(store, {
+        name: 'k',
+        storage: box.storage,
+        version: 2,
+        expireIn: 1000,
+        migrate: (state) => ({n: state.old}),
+      }),
+    );
+    await tick();
+    expect(store.n).toBe(7);
+    expect(box.writes).toBe(0);
+    expect(box.saved).toBe(stored({old: 7}, 1));
+
+    store.n++;
+    await tick();
+    expect(JSON.parse(box.saved as string)).toMatchObject({
+      version: 2,
+      state: {n: 8},
+    });
+  });
+
+  test.each([
+    ['no expiresAt', stored({count: 7})],
+    [
+      'an expiresAt of null',
+      JSON.stringify({version: 0, state: {count: 7}, expiresAt: null}),
+    ],
+  ])(
+    'path 10b: a record with %s, read with a finite expireIn, is written once with an expiresAt',
+    async (_name, initial) => {
+      const box = counted(initial);
+      const store = createClassyStore({count: 0});
+      const handle = persist(store, {
+        name: 'k',
+        storage: box.storage,
+        expireIn: 1000,
+      });
+      handles.push(handle);
+      await tick();
+
+      expect(box.writes).toBe(1);
+      const record = JSON.parse(box.saved as string);
+      expect(record.state).toEqual({count: 7});
+      expect(record.version).toBe(0);
+      expect(typeof record.expiresAt).toBe('number');
+
+      // The stamped record is not stamped again on the next read.
+      await handle.rehydrate();
+      await tick();
+      expect(box.writes).toBe(1);
+    },
+  );
+
+  test('the stamp goes through the debounce', async () => {
+    const box = counted(stored({count: 7}));
+    handles.push(
+      persist(createClassyStore({count: 0}), {
+        name: 'k',
+        storage: box.storage,
+        expireIn: 1000,
+        debounce: 20,
+      }),
+    );
+    await tick();
+    expect(box.writes).toBe(0);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(box.writes).toBe(1);
+  });
+
+  test('path 10c: a record with an expiresAt of null, read with expireIn: Infinity, writes nothing', async () => {
+    const box = counted(
+      JSON.stringify({version: 0, state: {count: 7}, expiresAt: null}),
+    );
+    const store = createClassyStore({count: 0});
+    handles.push(
+      persist(store, {
+        name: 'k',
+        storage: box.storage,
+        expireIn: Number.POSITIVE_INFINITY,
+      }),
+    );
+    await tick();
+
+    expect(store.count).toBe(7);
+    expect(box.writes).toBe(0);
+  });
+
+  test('without expireIn a record without expiresAt is not written back', async () => {
+    const box = counted(stored({count: 7}));
+    handles.push(
+      persist(createClassyStore({count: 0}), {name: 'k', storage: box.storage}),
+    );
+    await tick();
+    expect(box.writes).toBe(0);
+  });
+
+  test('a read that finds an expired record after a stamped one writes nothing back', async () => {
+    const box = counted(stored({count: 7}));
+    const handle = persist(createClassyStore({count: 0}), {
+      name: 'k',
+      storage: box.storage,
+      expireIn: 1000,
+    });
+    handles.push(handle);
+    await tick();
+    expect(box.writes).toBe(1);
+
+    box.saved = JSON.stringify({version: 0, state: {count: 9}, expiresAt: 1});
+    await handle.rehydrate();
+    await tick();
+    expect(box.writes).toBe(1);
+  });
+});

@@ -1,4 +1,12 @@
-import {afterEach, describe, expect, type Mock, spyOn, test} from 'bun:test';
+import {
+  afterEach,
+  describe,
+  expect,
+  type Mock,
+  mock,
+  spyOn,
+  test,
+} from 'bun:test';
 import {createClassyStore, subscribe} from '../../index';
 import type {PersistHandle} from '../index';
 import {persist} from '../index';
@@ -357,5 +365,124 @@ describe('persist debounce and reads', () => {
     expect(memory.writes).toEqual([]);
     clock.advance(50); // 100 ms after the last read settled.
     expect(statesOf(memory.writes)).toEqual([{count: 1}]);
+  });
+});
+
+describe('a pending save is written when the page is hidden (decision 24)', () => {
+  const hide = () => globalThis.dispatchEvent(new Event('pagehide'));
+
+  test('pagehide writes a debounced save that is still waiting, once', async () => {
+    const clock = fakeClock();
+    const memory = memoryStorage();
+    const store = createClassyStore({count: 0});
+    handles.push(
+      persist(store, {
+        name: 'draft',
+        storage: memory.storage,
+        debounce: 10_000,
+      }),
+    );
+    store.count = 1;
+    await tick();
+    expect(memory.writes).toEqual([]);
+
+    hide();
+
+    expect(statesOf(memory.writes)).toEqual([{count: 1}]);
+    expect(clock.pending).toBe(0);
+    hide();
+    clock.advance(10_000);
+    expect(memory.writes).toHaveLength(1);
+  });
+
+  test('pagehide writes nothing when no save is waiting', async () => {
+    fakeClock();
+    const memory = memoryStorage();
+    const store = createClassyStore({count: 0});
+    handles.push(
+      persist(store, {name: 'draft', storage: memory.storage, debounce: 100}),
+    );
+
+    hide();
+
+    expect(memory.writes).toEqual([]);
+  });
+
+  test('path 12: a handle that does not write writes nothing on pagehide, and reports nothing again', async () => {
+    fakeClock();
+    const memory = memoryStorage(JSON.stringify({version: 2, state: {n: 7}}));
+    const onError = mock(() => {});
+    const store = createClassyStore({n: 0});
+    handles.push(
+      persist(store, {
+        name: 'draft',
+        storage: memory.storage,
+        version: 1,
+        debounce: 50,
+        onError,
+      }),
+    );
+    store.n = 1;
+    await tick();
+
+    hide();
+
+    expect(memory.writes).toEqual([]);
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  test('after dispose(), pagehide writes nothing', async () => {
+    fakeClock();
+    const memory = memoryStorage();
+    const store = createClassyStore({count: 0});
+    const handle = persist(store, {
+      name: 'draft',
+      storage: memory.storage,
+      debounce: 100,
+    });
+    handles.push(handle);
+    store.count = 1;
+    await tick();
+    handle.dispose();
+
+    hide();
+
+    expect(memory.writes).toEqual([]);
+  });
+
+  test('without a debounce, no pagehide listener is added', () => {
+    const added = spyOn(globalThis, 'addEventListener');
+    spies.push(added as never);
+    handles.push(
+      persist(createClassyStore({count: 0}), {
+        name: 'draft',
+        storage: memoryStorage().storage,
+      }),
+    );
+    expect(added).not.toHaveBeenCalled();
+  });
+});
+
+describe('pagehide where the global scope has no listener API', () => {
+  test('persist() with a debounce, and dispose(), work without addEventListener', () => {
+    const scope = globalThis as {
+      addEventListener?: unknown;
+      removeEventListener?: unknown;
+    };
+    const {addEventListener, removeEventListener} = scope;
+    scope.addEventListener = undefined;
+    scope.removeEventListener = undefined;
+    try {
+      const handle = persist(createClassyStore({count: 0}), {
+        name: 'draft',
+        storage: memoryStorage().storage,
+        debounce: 100,
+      });
+      expect(handle.isHydrated).toBe(true);
+      expect(() => handle.dispose()).not.toThrow();
+    } finally {
+      scope.addEventListener = addEventListener;
+      scope.removeEventListener = removeEventListener;
+    }
   });
 });

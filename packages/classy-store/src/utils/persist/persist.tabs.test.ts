@@ -201,3 +201,42 @@ describe('a record from another tab (decision 21)', () => {
     },
   );
 });
+
+describe('a record from another tab is never written back (decision 24)', () => {
+  const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  test.each([
+    {
+      name: 'path 15: a lower version, migrated',
+      record: JSON.stringify({version: 1, state: {old: 4}}),
+      n: 4,
+    },
+    {
+      name: 'a record without expiresAt, with a finite expireIn',
+      record: JSON.stringify({version: 2, state: {n: 5}}),
+      n: 5,
+    },
+  ])('$name', async ({record, n}) => {
+    let writes = 0;
+    const store = createClassyStore({n: 0});
+    handles.push(
+      persist(store, {
+        name: 'k',
+        storage: {...storage, setItem: () => void writes++},
+        version: 2,
+        expireIn: 1000,
+        migrate: (state) => ({n: state.old}),
+        syncTabs: true,
+      }),
+    );
+    await tick();
+
+    globalThis.dispatchEvent(
+      new StorageEvent('storage', {key: 'k', newValue: record}),
+    );
+    await tick();
+
+    expect(store.n).toBe(n);
+    expect(writes).toBe(0);
+  });
+});
