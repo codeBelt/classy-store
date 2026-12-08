@@ -198,9 +198,24 @@ commit. Its working results are in `review/stage-4/`.
   grown 186 bytes for decisions 2, 3, 8, 12, 20 and the codes, against 172
   estimated for the same set; the ceiling is 5,575.
 
-**Next:** T-12 (raw values on write, and a child kept through a freeze,
-decision 5), then T-13 (the two benchmark rows decision 1 is measured by)
-and T-14 (the rule for functions, decision 1).
+- The work resumed on 2026-12-07 after a pause; the head passed every check
+  and CI was green before T-12.
+- T-12 at `1c88bcc`: raw values on write, and a child kept through a
+  freeze. The main entry is 3,972 bytes (125 over the 3,847 before, against
+  an estimate of 104), budget 4,052. Against decision 4's estimates the main
+  entry now runs 23 bytes over for the decisions done so far.
+- Playwright's Chromium is no longer installed on this machine, so the
+  browser suite cannot run locally until it is downloaded again
+  (`bunx playwright install chromium`, in `packages/classy-store`); CI runs
+  it on every push.
+- **For the owner before step 10:** whether 1.0 ships the Solid adapter. The
+  owner raised it with the old session on 2026-11-25 and decided nothing;
+  the plan's fixed ground names all five frameworks, so step 10 keeps Solid
+  unless the owner says otherwise.
+
+**Next:** T-13 (the two benchmark rows decision 1 is measured by), then
+T-14 (the rule for functions, decision 1) and T-15 (the searches, decision
+6).
 
 The throwaway worktrees of the step 7 fixers are in the scratchpad, on the
 branches `step7/fix-spec`, `step7/fix-records` and `step7/fix-tasks`, which
