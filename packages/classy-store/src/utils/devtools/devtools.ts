@@ -30,12 +30,20 @@ type DevToolsExtension = {
 // would reach every consumer's program and can clash with their own typings.
 type DevToolsHost = {__REDUX_DEVTOOLS_EXTENSION__?: DevToolsExtension};
 
+// The one global of Node read here, typed locally for the same reason: a
+// program without Node's types compiles this file too.
+declare const process: {env: {NODE_ENV?: string}} | undefined;
+
 // ── Options ──────────────────────────────────────────────────────────────────
 
 export type DevtoolsOptions = {
   /** Display name in the DevTools panel. Defaults to `'ClassyStore'`. */
   name?: string;
-  /** Set to `false` to disable the integration (returns an inert handle). Defaults to `true`. */
+  /**
+   * Set to `false` to disable the integration (returns an inert handle), or
+   * `true` to enable it in any build. Defaults to on only where
+   * `process.env.NODE_ENV` can be read and is not `'production'`.
+   */
   enabled?: boolean;
   /** How many entries the extension keeps. Its own default is 50. */
   maxAge?: number;
@@ -101,7 +109,11 @@ export function devtools<T extends object>(
 ): DevtoolsHandle {
   const {
     name = 'ClassyStore',
-    enabled = true,
+    // On by default only where `NODE_ENV` can be read and is not
+    // `production`, read inline so that a bundler replaces it (decision 36).
+    // Where there is no `process`, nothing says it is development: off.
+    enabled = typeof process !== 'undefined' &&
+      process.env.NODE_ENV !== 'production',
     ...extensionOptions
   } = options ?? {};
 

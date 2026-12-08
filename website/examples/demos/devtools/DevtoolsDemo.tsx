@@ -43,6 +43,8 @@ function DevtoolsCounter() {
   useEffect(() => {
     const connection = devtools(devtoolsCounterStore, {
       name: 'DemoCounter',
+      // This site is a production build, where the default is off.
+      enabled: true,
     });
     setConnected('__REDUX_DEVTOOLS_EXTENSION__' in window);
     return () => {

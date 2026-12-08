@@ -1155,3 +1155,70 @@ describe('devtools: time travel', () => {
     expect(profile.name).toBe('a');
   });
 });
+
+// ── The default of `enabled` (decision 27, the guard form of decision 36) ────
+
+describe('devtools: enabled by default only where NODE_ENV says development', () => {
+  afterEach(() => {
+    deleteExtension();
+  });
+
+  /** Run `body` with `NODE_ENV` set to `value`, or unset for `undefined`. */
+  function withNodeEnv(value: string | undefined, body: () => void) {
+    const before = process.env.NODE_ENV;
+    const set = (to: string | undefined) => {
+      if (to === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = to;
+    };
+    set(value);
+    try {
+      body();
+    } finally {
+      set(before);
+    }
+  }
+
+  it('connects nothing where NODE_ENV is production', () => {
+    const sent = fakeExtension();
+    withNodeEnv('production', () => {
+      connect(createClassyStore({count: 0}));
+    });
+    expect(sent).toHaveLength(0);
+  });
+
+  it('connects nothing where there is no process to read', () => {
+    const sent = fakeExtension();
+    const host = globalThis as {process?: unknown};
+    const saved = host.process;
+    delete host.process;
+    try {
+      expect(typeof process).toBe('undefined');
+      connect(createClassyStore({count: 0}));
+    } finally {
+      host.process = saved;
+    }
+    expect(sent).toHaveLength(0);
+  });
+
+  it('connects where NODE_ENV is test, or is not set', () => {
+    const sent = fakeExtension();
+    withNodeEnv('test', () => {
+      connect(createClassyStore({count: 0}));
+    });
+    withNodeEnv(undefined, () => {
+      connect(createClassyStore({count: 0}));
+    });
+    expect(sent).toHaveLength(2);
+  });
+
+  it('connects with enabled: true in production, and nowhere with enabled: false', () => {
+    const sent = fakeExtension();
+    withNodeEnv('production', () => {
+      connect(createClassyStore({count: 0}), {enabled: true});
+    });
+    withNodeEnv('development', () => {
+      connect(createClassyStore({count: 0}), {enabled: false});
+    });
+    expect(sent).toHaveLength(1);
+  });
+});

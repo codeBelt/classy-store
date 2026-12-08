@@ -98,15 +98,15 @@ function devtools<T extends object>(
 
 ### Options
 
-| Option             | Type                 | Default         | Description                                    |
-| ------------------ | -------------------- | --------------- | ---------------------------------------------- |
-| `name`             | `string`             | `'ClassyStore'` | Display name in the DevTools panel             |
-| `enabled`          | `boolean`            | `true`          | Set to `false` to disable (inert handle)       |
-| `maxAge`           | `number`             | 50              | Entries the extension keeps                    |
-| `trace`            | `boolean`            | —               | Passed to the extension's `connect()` as it is |
-| `traceLimit`       | `number`             | —               | Passed to the extension's `connect()` as it is |
-| `actionsDenylist`  | `string \| string[]` | —               | Entry names the extension hides                |
-| `actionsAllowlist` | `string \| string[]` | —               | The only entry names the extension shows       |
+| Option             | Type                 | Default         | Description                                                        |
+| ------------------ | -------------------- | --------------- | ------------------------------------------------------------------ |
+| `name`             | `string`             | `'ClassyStore'` | Display name in the DevTools panel                                 |
+| `enabled`          | `boolean`            | See below       | `false` disables it (inert handle); `true` enables it in any build |
+| `maxAge`           | `number`             | 50              | Entries the extension keeps                                        |
+| `trace`            | `boolean`            | —               | Passed to the extension's `connect()` as it is                     |
+| `traceLimit`       | `number`             | —               | Passed to the extension's `connect()` as it is                     |
+| `actionsDenylist`  | `string \| string[]` | —               | Entry names the extension hides                                    |
+| `actionsAllowlist` | `string \| string[]` | —               | The only entry names the extension shows                           |
 
 The list is named, so a misspelt option is a type error. The options other than `enabled` reach the extension's `connect()` as they are given; the defaults in the table are the extension's.
 
@@ -143,9 +143,18 @@ devtools(uiStore, {name: 'UiStore'});
 
 Each store appears as a separate instance in the DevTools dropdown.
 
-### Development-only
+### On in development, off in production
 
-Disable DevTools in production by tying the `enabled` option to your build environment:
+By default `devtools()` connects only where `process.env.NODE_ENV` can be read and is not `'production'`:
+
+| Where it runs                                                                                                         | Default |
+| --------------------------------------------------------------------------------------------------------------------- | ------- |
+| A development build or dev server that defines `process.env.NODE_ENV` (Vite, Next.js, webpack, Bun)                   | On      |
+| Node, Bun or a test runner, with `NODE_ENV` unset or set to anything but `production`                                 | On      |
+| A production build, in which the bundler replaces `process.env.NODE_ENV` with `'production'`                          | Off     |
+| A bundle in which nothing replaced the expression and there is no `process`, such as a plain `<script type="module">` | Off     |
+
+The extension receives every state the store holds, and on a production page any installed extension can ask for it. So a store that holds secrets, such as tokens or personal data, passes `enabled: false`, and `enabled: true` turns DevTools on in a production build only on purpose:
 
 ```ts
 devtools(counterStore, {
@@ -154,7 +163,7 @@ devtools(counterStore, {
 });
 ```
 
-When `enabled` is `false`, `devtools()` returns an inert handle immediately. No DevTools connection or ongoing subscription is created. `import.meta.env.DEV` is a Vite example; use your application's build-time development flag in other environments.
+When `enabled` is `false`, or is left out in production, `devtools()` returns an inert handle immediately. No DevTools connection or ongoing subscription is created. `import.meta.env.DEV` is a Vite example; use your application's build-time development flag in other environments.
 
 ### Conditional connection
 
@@ -226,6 +235,6 @@ Persistence transforms apply only to storage restoration.
 | --------------------- | -------------------------------------------------------------- |
 | Connect a store       | `devtools(store, {name: 'MyStore'})`                           |
 | Disconnect            | `const connection = devtools(...); connection.dispose()`       |
-| Disable in production | `enabled: import.meta.env.DEV`                                 |
+| Disable in production | The default; or `enabled: import.meta.env.DEV`                 |
 | Multiple stores       | Call `devtools()` once per store with unique names             |
 | Use without extension | Works safely — returns an inert handle if extension is missing |

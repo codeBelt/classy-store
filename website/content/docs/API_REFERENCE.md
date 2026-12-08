@@ -594,7 +594,7 @@ const connection = devtools(myStore, {name: 'MyStore'});
 connection.dispose();
 ```
 
-Returns a `DevtoolsHandle`. `dispose()` disconnects from the extension and stops observing the store; calling it again does nothing. When the extension is missing or `enabled` is `false`, the handle is inert.
+Returns a `DevtoolsHandle`. `dispose()` disconnects from the extension and stops observing the store; calling it again does nothing. When the extension is missing or `enabled` is `false`, the handle is inert. `enabled` defaults to on only where `process.env.NODE_ENV` can be read and is not `'production'`, and to off where there is no `process`; `true` turns it on in any build. The extension receives every state, so a store with secrets passes `enabled: false`.
 
 > See the [DevTools Tutorial](./DEVTOOLS_TUTORIAL.md).
 
