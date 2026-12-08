@@ -60,7 +60,7 @@ effect scope for cleanup; in a server render it subscribes to nothing and reads
 the store at every read. Svelte returns a readable-store interface;
 Solid returns a signal accessor and uses its
 owner's cleanup; Angular returns a readonly signal and requires an injection
-context. React's selector and auto-tracking modes are specific to `/react`.
+context or an `injector` option. React's selector and auto-tracking modes are specific to `/react`.
 
 Read the [Svelte guide](./SVELTE.md) or [Vue guide](./VUE.md) for input handling, timing, and cleanup.
 
@@ -72,11 +72,16 @@ computed values or DOM. The adapter does not call it automatically, and ordinary
 core subscriptions stay batched. See the [Solid 2 guide](./SOLID.md) for setup,
 inputs, keyed lists, and ownership.
 
-Angular's `injectClassyStore(store)` supports **all stable Angular 22 releases**
+Angular's `injectClassyStore(store, options?)` supports **all stable Angular 22 releases**
 (`^22.0.0`). It requires a live
-injection context and returns a readonly signal. Store writes update the signal
-and dependent computed reads immediately; Angular schedules effects and rendering,
-including zoneless `OnPush` views. Cleanup follows the injected `DestroyRef`.
+injection context, or a live injector passed as `{injector}`, and returns a
+readonly signal; otherwise it throws
+[`angular-no-context`](./ERRORS.md#angular-no-context) in every build. Store
+writes mark the signal as changed, and the snapshot is taken at the next read,
+so the signal and dependent computed reads are current immediately; a store
+write made while an Angular `computed` runs is not lost. Angular schedules
+effects and rendering, including zoneless `OnPush` views. Cleanup follows the
+`DestroyRef` of the context or the injector.
 See the [Angular guide](./ANGULAR.md) for inputs, keyed lists, and cleanup.
 
 ## API Reference

@@ -264,10 +264,13 @@ A live owner is required before subscribing. Owner cleanup marks delivery inacti
 before removing the listener, and callbacks also check disposal during notification.
 The adapter supports Solid `^2.0.0`; see the [Solid guide](./SOLID.md).
 
-The Angular adapter also uses synchronous notifications, keeping its readonly
-snapshot signal and dependent computed reads current. Angular schedules its own
-effects and rendering, including zoneless `OnPush` views. `DestroyRef` owns the
-subscription; an inactive/destroyed guard ignores callbacks during teardown.
+The Angular adapter also uses synchronous notifications. Its listener bumps a
+private version signal inside `untracked()`, so a store write made while an
+Angular `computed` runs is not refused, and the readonly signal it returns is a
+`computed` that takes the snapshot when it is read. Angular schedules its own
+effects and rendering, including zoneless `OnPush` views. The `DestroyRef` of
+the injection context, or of the `injector` option, owns the subscription; an
+inactive/destroyed guard ignores callbacks during teardown.
 It supports stable Angular 22 releases (`^22.0.0`); see the [Angular guide](./ANGULAR.md).
 
 ### Version Propagation

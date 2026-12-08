@@ -142,10 +142,13 @@ Call it inside a component, or inside `createRoot()`.
 
 ## `angular-no-context`
 
-`injectClassyStore()` found an injection context that is already destroyed.
+`injectClassyStore()` was called outside an injection context without an
+`injector` option, or found an injection context or an injector that is
+already destroyed. It is thrown in development and production builds alike.
 
 Call it in a constructor, a field initializer or a factory that runs in a
-live injection context.
+live injection context, or pass a live injector:
+`injectClassyStore(store, {injector})`.
 
 ## `persist-disposed`
 

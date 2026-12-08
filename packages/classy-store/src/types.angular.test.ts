@@ -1,5 +1,5 @@
 import {describe, expect, expectTypeOf, test} from 'bun:test';
-import type {Signal} from '@angular/core';
+import type {Injector, Signal} from '@angular/core';
 import * as entry from './frameworks/angular/angular';
 import {injectClassyStore} from './frameworks/angular/angular';
 import type {Snapshot} from './index';
@@ -16,9 +16,12 @@ describe('angular entry point types', () => {
     expect(Object.keys(entry)).toEqual(['injectClassyStore']);
   });
 
-  test('injectClassyStore accepts any object and returns a readonly Signal of its Snapshot', () => {
+  test('injectClassyStore accepts any object and an optional injector, and returns a readonly Signal of its Snapshot', () => {
     expectTypeOf(injectClassyStore).toEqualTypeOf<
-      <T extends object>(proxyStore: T) => Signal<Snapshot<T>>
+      <T extends object>(
+        proxyStore: T,
+        options?: {injector?: Injector},
+      ) => Signal<Snapshot<T>>
     >();
   });
 

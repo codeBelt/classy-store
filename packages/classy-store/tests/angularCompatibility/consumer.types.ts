@@ -18,6 +18,8 @@ const injector = Injector.create({providers: []});
 const state: Signal<Snapshot<Counter>> = runInInjectionContext(injector, () =>
   injectClassyStore(store),
 );
+const outside: Signal<Snapshot<Counter>> = injectClassyStore(store, {injector});
+void outside;
 const doubled: Signal<number> = computed(() => state().count * 2);
 void doubled;
 // @ts-expect-error Snapshot fields are readonly.
