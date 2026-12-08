@@ -232,6 +232,82 @@ describe('transactions', () => {
     expect(onFirst).toHaveBeenCalledTimes(1);
     expect(onSecond).toHaveBeenCalledTimes(2);
   });
+
+  describe('a class setter', () => {
+    class Person {
+      first = 'Ada';
+      last = 'Lovelace';
+      friend = {name: 'Grace', nick: 'Amazing'};
+
+      get full() {
+        return `${this.first} ${this.last}`;
+      }
+
+      set full(value: string) {
+        const [first, last] = value.split(' ');
+        this.first = first;
+        if (!last) throw new Error('a last name is needed');
+        this.last = last;
+      }
+
+      set friendName(value: string) {
+        this.friend.name = value;
+        this.friend.nick = value;
+      }
+    }
+
+    test('that writes two fields notifies a synchronous subscriber once, with both written', () => {
+      const store = createClassyStore(new Person());
+      const seen: string[] = [];
+      subscribe(store, () => seen.push(snapshot(store).full), {sync: true});
+
+      store.full = 'Grace Hopper';
+
+      expect(seen).toEqual(['Grace Hopper']);
+    });
+
+    test('that writes a nested object notifies once, at the root and on the child', () => {
+      const store = createClassyStore(new Person());
+      const onRoot = mock(() => {});
+      const onFriend = mock(() => {});
+      subscribe(store, onRoot, {sync: true});
+      subscribe(store.friend, onFriend, {sync: true});
+
+      store.friendName = 'Alan';
+
+      expect(onRoot).toHaveBeenCalledTimes(1);
+      expect(onFriend).toHaveBeenCalledTimes(1);
+      expect(snapshot(store).friend).toEqual({name: 'Alan', nick: 'Alan'});
+    });
+
+    test('that throws closes its transaction: it reports the write it made, and the next write notifies at once', () => {
+      const store = createClassyStore(new Person());
+      const seen: string[] = [];
+      subscribe(store, () => seen.push(snapshot(store).full), {sync: true});
+
+      expect(() => {
+        store.full = 'Grace';
+      }).toThrow('a last name is needed');
+      expect(seen).toEqual(['Grace Lovelace']);
+
+      store.last = 'Hopper';
+
+      expect(seen).toEqual(['Grace Lovelace', 'Grace Hopper']);
+    });
+
+    test('inside a method or batch() is part of the outer transaction', () => {
+      const store = createClassyStore(new Person());
+      const listener = mock(() => {});
+      subscribe(store, listener, {sync: true});
+
+      batch(() => {
+        store.full = 'Grace Hopper';
+        store.friendName = 'Alan';
+      });
+
+      expect(listener).toHaveBeenCalledTimes(1);
+    });
+  });
 });
 
 describe('batch()', () => {

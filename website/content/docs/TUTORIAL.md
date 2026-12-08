@@ -224,7 +224,7 @@ class FormStore {
 }
 ```
 
-Array methods called on store state work the same way: `store.items.sort()`, `unshift()`, `splice()` or a `forEach()` that edits every row is one notification and one new snapshot of the list, however many elements moved.
+A class setter is a transaction too: `store.full = 'Grace Hopper'` through a setter that writes `first` and `last` notifies once, with both written. Array methods called on store state work the same way: `store.items.sort()`, `unshift()`, `splice()` or a `forEach()` that edits every row is one notification and one new snapshot of the list, however many elements moved.
 
 A write made directly on the store outside any method, such as `store.count++` in an event handler, notifies by itself. A plain loop of such writes therefore notifies once per write, and each notification rebuilds the snapshots on the changed path. Put loops and multi-field updates in a store method, or wrap them in `batch()` when the writes belong outside the store:
 

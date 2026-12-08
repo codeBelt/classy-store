@@ -79,7 +79,7 @@ See the [Angular guide](./ANGULAR.md) for inputs, keyed lists, and cleanup.
 
 ### `createClassyStore(instance)`
 
-Wraps a class instance or plain object in a reactive proxy. Passing the same instance or its store proxy again returns the existing proxy. Mutations notify framework adapters synchronously: once per direct write, and once per store method or array operation. Ordinary subscribers receive a batched notification in a microtask.
+Wraps a class instance or plain object in a reactive proxy. Passing the same instance or its store proxy again returns the existing proxy. Mutations notify framework adapters synchronously: once per direct write, and once per store method, setter call or array operation. Ordinary subscribers receive a batched notification in a microtask.
 
 ```typescript
 const myStore = createClassyStore(new MyClass());
@@ -92,6 +92,7 @@ const myStore = createClassyStore(new MyClass());
 - **Writing a method you read back into the store** stores the function it wraps: `store.a = store.a` is no change, and `store.b = store.a` stores `a`'s function. A method read from one store and written into another, or into a list, stays bound to the first store. A copy made through the store (`{...store}`) copies methods; a copy of a snapshot or of your object copies plain functions
 - **A property that is read-only and not configurable**, for example after `Object.freeze(store)`, hands out its function as it is, unbound. Make a property read-only through the store, or freeze the object: a property made read-only on your own object behind the store, after the store has handed out its method, throws on the next read
 - **A class with an arrow-function field** writes to the raw object from that field, and no subscriber hears it. Use a prototype method
+- **A setter** is a transaction, as a method is: a setter that writes two fields notifies a synchronous subscriber once, when it returns or throws
 - **Getters** cache results from the store properties they read. Initialize optional fields used in getters, including fields whose initial value is `undefined`
 - **A getter that asks `key in this`, or lists the keys of `this`** (`Object.keys`, `Object.entries`, `for...in`, a spread), runs again when a key is added or deleted, or a definition changes whether a key is enumerable. An own-property check inside a getter (`Object.hasOwn(this, key)`, `this.hasOwnProperty(key)`, `Object.getOwnPropertyDescriptor(this, key)`) is not tracked in 1.0: the getter keeps its answer after the key is added or deleted. Use `key in this`
 - **A getter must not write to the store it reads.** An assignment, a `delete` or a definition on the getter's own object while it runs throws, on the store and on a snapshot, in strict code and in code that is not strict, a `TypeError` with the code [`getter-write`](./ERRORS.md#getter-write), also when a method the getter calls makes the write; nothing is written and no subscriber is told. A write to another store and a store built inside a getter are allowed. A getter records only what it reads from its own object: one that reads another store or a static is not recomputed when that changes. Hold the other store as a field
@@ -340,7 +341,7 @@ const snap = snapshot(myStore);
 
 ### `subscribe(store, callback, options?)`
 
-Returns an unsubscribe function. By default the callback runs in a microtask, and the writes made before that microtask runs give one call. With `{sync: true}` it runs before the write returns: after each direct write, and once after each store method or array operation.
+Returns an unsubscribe function. By default the callback runs in a microtask, and the writes made before that microtask runs give one call. With `{sync: true}` it runs before the write returns: after each direct write, and once after each store method, setter call or array operation.
 
 A subscription observes the subtree of the proxy it is given. Pass a store to observe all of it, or a nested proxy such as `store.user` to observe only that object and what it contains; a change to a sibling field does not notify it. The subscription follows the object itself, so it keeps working when the object moves to another field or another store.
 

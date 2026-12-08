@@ -1846,20 +1846,20 @@ function createNameForm() {
 }
 
 describe('a property with both a getter and a setter', () => {
-  // FINDING: a setter is not a transaction: two writes inside it are two sync notifications; a method gives one.
-  it('notifies a sync subscriber once per write inside the setter, where a method notifies once', () => {
+  // Decision 15: a setter is a transaction, as a method is.
+  it('notifies a sync subscriber once for the writes inside the setter, as a method does', () => {
     const {store} = createNameForm();
     const listener = watch(store);
 
     store.full = 'Grace Hopper';
-    expect(listener).toHaveBeenCalledTimes(2);
+    expect(listener).toHaveBeenCalledTimes(1);
 
     store.rename('Alan Turing');
-    expect(listener).toHaveBeenCalledTimes(3);
+    expect(listener).toHaveBeenCalledTimes(2);
   });
 
-  // FINDING: so a sync subscriber sees the state between the setter's two writes.
-  it('shows a sync subscriber the half-applied state between the two writes', () => {
+  // Decision 15: so a sync subscriber never sees the state between the two writes.
+  it('shows a sync subscriber only the state after both writes', () => {
     const {store} = createNameForm();
     const seen: string[] = [];
     subscribe(
@@ -1873,7 +1873,7 @@ describe('a property with both a getter and a setter', () => {
 
     store.full = 'Grace Hopper';
 
-    expect(seen).toEqual(['Grace Lovelace', 'Grace Hopper']);
+    expect(seen).toEqual(['Grace Hopper']);
   });
 
   it('notifies a batched subscriber once', async () => {

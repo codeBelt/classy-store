@@ -407,8 +407,8 @@ export function getInternal(proxy: object): StoreInternal {
  */
 function notifyMutation(internal: StoreInternal): void {
   const owners = internal.ancestors();
-  // Synchronous subscribers wait while a store method, an array operation or
-  // `batch()` is open, and while a round of delivery is running.
+  // Synchronous subscribers wait while a store method, a setter, an array
+  // operation or `batch()` is open, and while a round of delivery is running.
   const waits = transactionDepth || delivering;
   let heard = false;
   // Invalidate every path before any synchronous subscriber reads a snapshot.
@@ -439,6 +439,25 @@ let transactionDepth = 0;
 /** Close one transaction level; the outermost one notifies sync subscribers. */
 function settleTransaction(): void {
   if (--transactionDepth === 0 && pendingSync.size) flushSync();
+}
+
+/**
+ * Setters perform their own writes. The proxy is `this`, so each write
+ * invalidates its actual owner, and the call is a transaction, as a method
+ * is: synchronous subscribers hear of it once, when it returns or throws.
+ */
+function callSetter(
+  target: object,
+  prop: string | symbol,
+  value: unknown,
+  receiver: unknown,
+): boolean {
+  transactionDepth++;
+  try {
+    return Reflect.set(target, prop, value, receiver);
+  } finally {
+    settleTransaction();
+  }
 }
 
 type Method = (...args: unknown[]) => unknown;
@@ -785,9 +804,7 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
         value = sourceOf(methods, incoming);
       }
       if (accessorHolder(internal, prop)) {
-        // Setters perform their own writes. Use the proxy as `this` so nested
-        // mutations invalidate their actual owners and notify just once.
-        return Reflect.set(_target, prop, value, receiver);
+        return callSetter(_target, prop, value, receiver);
       }
       const oldValue = Reflect.get(_target, prop);
       const previousChild = internal.childInternals.get(prop);
@@ -1049,11 +1066,11 @@ export function createClassyStore<T extends object>(instance: T): T {
  * Subscribe to changes in a store, or in the subtree under one of its nested
  * proxies. By default, the callback fires once per batched mutation turn
  * (coalesced via `queueMicrotask`). Pass `{sync: true}` to be notified in the
- * same call stack: after each direct write, and once after each store method
- * or array operation. A write made inside a subscriber is delivered in a round
- * after the one that is running; delivery stops after 100 rounds and reports
- * `delivery-loop`. A subscriber's error, and the rejection of an `async` one,
- * is logged with `console.error`; the code that wrote is not told.
+ * same call stack: after each direct write, and once after each store method,
+ * setter call or array operation. A write made inside a subscriber is delivered
+ * in a round after the one that is running; delivery stops after 100 rounds and
+ * reports `delivery-loop`. A subscriber's error, and the rejection of an
+ * `async` one, is logged with `console.error`; the code that wrote is not told.
  *
  * @param proxy - A reactive proxy created by `createClassyStore()`, or a nested proxy read from one.
  * @param callback - Invoked when that proxy's subtree changes.
