@@ -279,6 +279,7 @@ so the first column of both tables holds the commit's subject.
 | feat(snapshot): keep a cycle in a snapshot                                                | `./utils`       |          2,715 |      2,770 |
 | feat(types): keep a tuple a tuple, and give collection snapshots no mutators              | `./collections` |            755 |        771 |
 | feat(core): deliver through one queue, with a bound                                       | `.`             |          5,200 |      5,304 |
+| feat(core): guard the report of a subscriber's error, and catch a rejection               | `.`             |          5,228 |      5,333 |
 
 ## Changes to the tooling
 

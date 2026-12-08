@@ -640,8 +640,21 @@ function callAll(listeners: (() => void)[]): void {
     try {
       listener();
     } catch (error) {
-      console.error(error);
+      report(error);
     }
+  }
+}
+
+/**
+ * Log a subscriber's error, an `async` subscriber's rejection, or the bound.
+ * A console that throws, as some test setups make it, neither ends the round
+ * nor reaches the code that wrote.
+ */
+function report(error: unknown): void {
+  try {
+    console.error(error);
+  } catch {
+    // Nowhere is left to tell.
   }
 }
 
@@ -652,7 +665,7 @@ function callAll(listeners: (() => void)[]): void {
  */
 function reportLoop(pending: Set<StoreInternal>): void {
   pending.clear();
-  console.error(new Error(codedMessage('delivery-loop')));
+  report(new Error(codedMessage('delivery-loop')));
 }
 
 /**
@@ -1039,7 +1052,8 @@ export function createClassyStore<T extends object>(instance: T): T {
  * same call stack: after each direct write, and once after each store method
  * or array operation. A write made inside a subscriber is delivered in a round
  * after the one that is running; delivery stops after 100 rounds and reports
- * `delivery-loop`.
+ * `delivery-loop`. A subscriber's error, and the rejection of an `async` one,
+ * is logged with `console.error`; the code that wrote is not told.
  *
  * @param proxy - A reactive proxy created by `createClassyStore()`, or a nested proxy read from one.
  * @param callback - Invoked when that proxy's subtree changes.
@@ -1063,7 +1077,9 @@ export function subscribe(
     // Removed since the round began, or already called for this state.
     if (removed || seen === internal.version) return;
     seen = internal.version;
-    callback();
+    const result: unknown = callback();
+    // An `async` callback fails by rejecting: report it as a throw is.
+    if (result instanceof Promise) result.catch(report);
   };
   listeners.add(listener);
   return () => {

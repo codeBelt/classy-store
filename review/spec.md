@@ -383,7 +383,9 @@ export function subscribe(
     subscribers of the round are called, and the subscriber stays
     subscribed. The code that wrote is not told [G1].
 12. The rejection of an `async` subscriber is caught and logged the same way
-    [D14].
+    [D14]. A subscriber's result counts as a promise when it is an instance
+    of `Promise`; a promise of another realm or a hand-made thenable is not
+    seen. _(build)_
 13. If `console.error` throws while the error is reported, the round goes on
     and the writer is still not told [D14].
 14. A subscriber's own error is logged as it is, with its own text; it is the

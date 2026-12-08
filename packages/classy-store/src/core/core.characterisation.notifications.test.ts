@@ -1049,10 +1049,9 @@ describe('a subscriber that throws', () => {
     expect(report.mock.calls).toEqual([[failure]]);
   });
 
-  // FINDING: only a synchronous throw is caught. A subscriber that returns a
-  // rejected promise (an async callback) is not awaited and not reported, so
-  // its failure is left to become an unhandled rejection.
-  it('the rejection of an async subscriber is neither awaited nor reported', async () => {
+  // Decision 14: the rejection of an async subscriber is caught and logged as
+  // a throw is. It is not awaited: the round does not wait for it.
+  it('the rejection of an async subscriber is not awaited, and is reported', async () => {
     const store = createClassyStore({count: 0});
     const failure = new Error('boom');
     const returned: Promise<void>[] = [];
@@ -1075,7 +1074,7 @@ describe('a subscriber that throws', () => {
     await flush();
 
     expect(await outcome).toBe(failure);
-    expect(report).not.toHaveBeenCalled();
+    expect(report.mock.calls).toEqual([[failure]]);
   });
 });
 

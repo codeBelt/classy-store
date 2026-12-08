@@ -369,7 +369,7 @@ describe('a console.error that throws while a round is reported', () => {
     );
     subscribe(store, () => seen.push(store.count), {sync: true});
 
-    // Where the error of console.error goes is decision 14's.
+    // The report is guarded, so the writer is not told (decision 14).
     try {
       store.count = 1;
     } catch {
@@ -382,7 +382,7 @@ describe('a console.error that throws while a round is reported', () => {
     expect(seen.at(-1)).toBe(2);
   });
 
-  it('leaves what the round had queued to be delivered after the first round of the next direct write', () => {
+  it('lets the round go on, and delivers what it queued before the write returns', () => {
     const store = createClassyStore({count: 0});
     const other = createClassyStore({count: 0});
     const third = createClassyStore({count: 0});
@@ -398,15 +398,152 @@ describe('a console.error that throws while a round is reported', () => {
     subscribe(other, () => calls.push(`other:${other.count}`), {sync: true});
     subscribe(third, () => calls.push(`third:${third.count}`), {sync: true});
 
-    // The error of console.error leaves the round before `other` is told.
+    // The error of console.error is swallowed; `other` hears in the next round.
     try {
       store.count = 1;
     } catch {
       calls.push('the round stopped');
     }
+    expect(report).toHaveBeenCalledTimes(1);
     report.mockRestore();
     third.count = 1;
 
-    expect(calls).toEqual(['the round stopped', 'third:1', 'other:1']);
+    expect(calls).toEqual(['other:1', 'third:1']);
+  });
+
+  it.each(kinds)(
+    'calls the $kind subscribers after the one that threw, and the writer is not told',
+    async ({options}) => {
+      const store = createClassyStore({count: 0});
+      const failure = new Error('subscriber failed');
+      const seen: number[] = [];
+      subscribe(
+        store,
+        () => {
+          throw failure;
+        },
+        options,
+      );
+      subscribe(store, () => seen.push(store.count), options);
+
+      expect(() => {
+        store.count = 1;
+      }).not.toThrow();
+      await flush();
+
+      expect(seen).toEqual([1]);
+      expect(report.mock.calls).toEqual([[failure]]);
+    },
+  );
+
+  it('keeps the writes of a delivery that reached the bound, and the writer is not told', () => {
+    const store = createClassyStore({count: 0});
+    subscribe(store, () => store.count++, {sync: true});
+
+    expect(() => {
+      store.count = 1;
+    }).not.toThrow();
+    expect(store.count).toBe(101);
+    expect(messagesOf(report)).toEqual([loopReport]);
+  });
+
+  it.each(kinds)(
+    'catches the rejection of an async $kind subscriber, and leaves nothing unhandled',
+    async ({options}) => {
+      const store = createClassyStore({count: 0});
+      const failure = new Error('async subscriber failed');
+      subscribe(
+        store,
+        async () => {
+          throw failure;
+        },
+        options,
+      );
+
+      store.count = 1;
+      await flush();
+
+      // An unhandled rejection would fail this test.
+      expect(report.mock.calls).toEqual([[failure]]);
+    },
+  );
+});
+
+describe('a subscriber that fails', () => {
+  let report: Mock<typeof console.error>;
+
+  beforeEach(() => {
+    report = spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    report.mockRestore();
+  });
+
+  it.each(kinds)(
+    'by rejecting, as an async $kind subscriber, is logged with what it rejected with',
+    async ({options}) => {
+      const store = createClassyStore({count: 0});
+      const failure = new Error('async subscriber failed');
+      const seen: number[] = [];
+      subscribe(
+        store,
+        async () => {
+          seen.push(store.count);
+          await Promise.resolve();
+          throw failure;
+        },
+        options,
+      );
+
+      store.count = 1;
+      await flush();
+
+      expect(seen).toEqual([1]);
+      expect(report.mock.calls).toEqual([[failure]]);
+    },
+  );
+
+  it('leaves untouched what a store method returns, and the error a method throws', () => {
+    class Counter {
+      count = 0;
+      bump() {
+        this.count++;
+        return 'done';
+      }
+      fail() {
+        this.count++;
+        throw new Error('the method failed');
+      }
+    }
+    const store = createClassyStore(new Counter());
+    subscribe(
+      store,
+      () => {
+        throw new Error('subscriber failed');
+      },
+      {sync: true},
+    );
+
+    expect(store.bump()).toBe('done');
+    expect(() => store.fail()).toThrow('the method failed');
+    expect(batch(() => store.bump())).toBe('done');
+    expect(store.count).toBe(3);
+    expect(messagesOf(report)).toEqual([
+      'subscriber failed',
+      'subscriber failed',
+      'subscriber failed',
+    ]);
+  });
+
+  it('that returns a value that is not a promise is not reported', async () => {
+    const store = createClassyStore({count: 0});
+    subscribe(store, () => ({done: true}), {sync: true});
+    subscribe(store, () => 1);
+
+    store.count = 1;
+    await flush();
+
+    expect(report).not.toHaveBeenCalled();
   });
 });

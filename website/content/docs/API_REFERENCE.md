@@ -340,7 +340,7 @@ const snap = snapshot(myStore);
 
 ### `subscribe(store, callback, options?)`
 
-Returns an unsubscribe function. By default, consecutive writes before the scheduled microtask runs produce one callback during that microtask. Pass `{sync: true}` to be notified in the same call stack: after each direct write, and once after each store method or array operation.
+Returns an unsubscribe function. By default the callback runs in a microtask, and the writes made before that microtask runs give one call. With `{sync: true}` it runs before the write returns: after each direct write, and once after each store method or array operation.
 
 A subscription observes the subtree of the proxy it is given. Pass a store to observe all of it, or a nested proxy such as `store.user` to observe only that object and what it contains; a change to a sibling field does not notify it. The subscription follows the object itself, so it keeps working when the object moves to another field or another store.
 
@@ -361,6 +361,8 @@ subscribe(
 ```
 
 Delivery stops after 100 rounds, for a subscriber that writes on every call or subscribers that write to each other. It is reported once with `console.error` and the code [`delivery-loop`](./ERRORS.md#delivery-loop), the store keeps the writes, and the subscribers that were waiting are called at the next write.
+
+A subscriber's error is caught and logged with `console.error`, as it was thrown. The write stays applied, the other subscribers of the round are called, the subscriber stays subscribed, and the code that wrote is not told: a direct write does not throw, and a store method or `batch()` returns its value or throws its own error. The rejection of an `async` subscriber is caught and logged the same way; it is not awaited. If `console.error` itself throws, as in a test setup that fails on console output, the round goes on and the writer is still not told.
 
 ```typescript
 import {subscribe} from '@codebelt/classy-store';
