@@ -160,7 +160,7 @@ const filtered = useClassyStore(todoStore, (state) => state.filtered);
 const remaining = useClassyStore(todoStore, (state) => state.remaining);
 ```
 
-If a getter's dependency changes, it may produce a new array or object even when its contents compare equal. `shallowEqual` can help in that case too, if its one-level comparison matches what the component renders.
+If a getter's dependency changes, it runs again and returns a new array or object, even when the result compares equal to the last one: a getter does not compare its results. Every reader of it then renders again, also an auto-tracked component that reads it. Where that matters, read the getter through a selector with `shallowEqual`, if its one-level comparison matches what the component renders.
 
 > **When to use:** When a selector or getter allocates new objects or arrays with equivalent contents. Selecting an unchanged stored property or primitive already works with `Object.is`.
 

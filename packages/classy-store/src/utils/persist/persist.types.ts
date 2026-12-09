@@ -65,13 +65,16 @@ export type PersistOptions<T extends object> = {
 
   /**
    * Schema version number. Stored alongside the data.
-   * When the stored version differs from this value, `migrate` is called.
+   * A record of a lower version is passed to `migrate`, or dropped without
+   * one. A record of a higher version is not read or written over: it is
+   * reported as `persist-newer`.
    * Default: 0.
    */
   version?: number;
 
   /**
-   * Migration function. Called when the stored version does not match `version`.
+   * Migration function. Called only for a record of a lower version than
+   * `version`; a record of a higher version is reported as `persist-newer`.
    * Receives the raw parsed state and the old version number.
    * Must return the state in the current shape.
    */
