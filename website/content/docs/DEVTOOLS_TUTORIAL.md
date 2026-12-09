@@ -145,14 +145,16 @@ Each store appears as a separate instance in the DevTools dropdown.
 
 ### On in development, off in production
 
-By default `devtools()` connects only where `process.env.NODE_ENV` can be read and is not `'production'`:
+By default `devtools()` connects only where `process.env.NODE_ENV` is not `'production'`: where Node or Bun can read it, or where a bundler replaced it in your code with its value. A page with no `process`, in which nothing replaced the expression, counts as production.
 
-| Where it runs                                                                                                         | Default |
-| --------------------------------------------------------------------------------------------------------------------- | ------- |
-| A development build or dev server that defines `process.env.NODE_ENV` (Vite, Next.js, webpack, Bun)                   | On      |
-| Node, Bun or a test runner, with `NODE_ENV` unset or set to anything but `production`                                 | On      |
-| A production build, in which the bundler replaces `process.env.NODE_ENV` with `'production'`                          | Off     |
-| A bundle in which nothing replaced the expression and there is no `process`, such as a plain `<script type="module">` | Off     |
+| Where it runs                                                                                                          | Default |
+| ---------------------------------------------------------------------------------------------------------------------- | ------- |
+| A development build or dev server that replaces `process.env.NODE_ENV` (Vite, Next.js, webpack, Bun, esbuild, Angular) | On      |
+| Node, Bun or a test runner, with `NODE_ENV` unset or set to anything but `production`                                  | On      |
+| A production build, in which the bundler replaces `process.env.NODE_ENV` with `'production'`                           | Off     |
+| A bundle in which nothing replaced the expression and there is no `process`, such as a plain `<script type="module">`  | Off     |
+
+The bundler decides the value. Vite's dev server and webpack's development mode set `development`. `vite build` sets `production`, even with `--mode development`, unless the shell or `.env.development` sets `NODE_ENV=development`. Angular's builder sets nothing itself, and esbuild under it uses `production` when it minifies, so `ng serve` and a development build are on and a production build is off.
 
 The extension receives every state the store holds, and on a production page any installed extension can ask for it. So a store that holds secrets, such as tokens or personal data, passes `enabled: false`, and `enabled: true` turns DevTools on in a production build only on purpose:
 

@@ -1315,6 +1315,32 @@ describe('devtools: enabled by default only where NODE_ENV says development', ()
     expect(sent).toHaveLength(0);
   });
 
+  it('connects nothing where process has no env, and throws nothing', () => {
+    const sent = fakeExtension();
+    const host = globalThis as {process?: unknown};
+    const saved = host.process;
+    host.process = {};
+    try {
+      connect(createClassyStore({count: 0}));
+    } finally {
+      host.process = saved;
+    }
+    expect(sent).toHaveLength(0);
+  });
+
+  it('connects with enabled: true where there is no process', () => {
+    const sent = fakeExtension();
+    const host = globalThis as {process?: unknown};
+    const saved = host.process;
+    delete host.process;
+    try {
+      connect(createClassyStore({count: 0}), {enabled: true});
+    } finally {
+      host.process = saved;
+    }
+    expect(sent).toHaveLength(1);
+  });
+
   it('connects where NODE_ENV is test, or is not set', () => {
     const sent = fakeExtension();
     withNodeEnv('test', () => {

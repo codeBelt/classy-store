@@ -16,7 +16,7 @@ import {mapOwnArrayElements} from '../utils/internal/internal';
 
 // The one global of Node read here, typed locally: a program without Node's
 // types compiles this file too.
-declare const process: {env: {NODE_ENV?: string}} | undefined;
+declare const process: {env: {NODE_ENV?: string}};
 
 // ── Caches ────────────────────────────────────────────────────────────────────
 
@@ -499,11 +499,15 @@ export function snapshot<T extends object>(proxyStore: T): Snapshot<T> {
   if (!checkedStores.has(internal)) {
     if (!checkedStores.size) queueMicrotask(forgetCheckedStores);
     checkedStores.add(internal);
-    if (
-      typeof process !== 'undefined' &&
-      process.env.NODE_ENV !== 'production'
-    ) {
-      reportLostWrite(internal, cached);
+    // The read is inline and inside `try`, so that a bundler replaces it and
+    // drops the check from production, and a page without `process`, where
+    // nothing replaced it, counts as production (finding C6.1).
+    try {
+      if (process.env.NODE_ENV !== 'production') {
+        reportLostWrite(internal, cached);
+      }
+    } catch {
+      // No `process`, and nothing replaced the read: production.
     }
   }
   return cached as Snapshot<T>;

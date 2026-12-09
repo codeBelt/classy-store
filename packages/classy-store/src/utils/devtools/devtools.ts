@@ -32,7 +32,7 @@ type DevToolsHost = {__REDUX_DEVTOOLS_EXTENSION__?: DevToolsExtension};
 
 // The one global of Node read here, typed locally for the same reason: a
 // program without Node's types compiles this file too.
-declare const process: {env: {NODE_ENV?: string}} | undefined;
+declare const process: {env: {NODE_ENV?: string}};
 
 // ── Options ──────────────────────────────────────────────────────────────────
 
@@ -42,7 +42,8 @@ export type DevtoolsOptions = {
   /**
    * Set to `false` to disable the integration (returns an inert handle), or
    * `true` to enable it in any build. Defaults to on only where
-   * `process.env.NODE_ENV` can be read and is not `'production'`.
+   * `process.env.NODE_ENV` can be read, or a bundler replaced it, and is not
+   * `'production'`.
    */
   enabled?: boolean;
   /** How many entries the extension keeps. Its own default is 50. */
@@ -107,18 +108,24 @@ export function devtools<T extends object>(
   proxyStore: T,
   options?: DevtoolsOptions,
 ): DevtoolsHandle {
-  const {
-    name = 'ClassyStore',
-    // On by default only where `NODE_ENV` can be read and is not
-    // `production`, read inline so that a bundler replaces it (decision 36).
-    // Where there is no `process`, nothing says it is development: off.
-    enabled = typeof process !== 'undefined' &&
-      process.env.NODE_ENV !== 'production',
-    ...extensionOptions
-  } = options ?? {};
+  const {name = 'ClassyStore', enabled, ...extensionOptions} = options ?? {};
+  let on = enabled;
+  if (on === undefined) {
+    // On by default only where `NODE_ENV` can be read, or a bundler replaced
+    // it, and is not `production`: the inline read inside `try` of decision
+    // 36. Where there is no `process` and nothing replaced the read, nothing
+    // says it is development: off.
+    try {
+      if (process.env.NODE_ENV !== 'production') {
+        on = true;
+      }
+    } catch {
+      // No `process`, and nothing replaced the read: production.
+    }
+  }
 
   const extension =
-    enabled && typeof window !== 'undefined'
+    on && typeof window !== 'undefined'
       ? (window as unknown as DevToolsHost).__REDUX_DEVTOOLS_EXTENSION__
       : undefined;
   // Guard: no extension or disabled

@@ -1000,12 +1000,12 @@ export type DevtoolsHandle = {
 `enabled` changes. The list is named, not an index signature, so a misspelt
 option is a type error [D27]. `DevtoolsHandle` is unchanged.
 
-| Option                                                       | 1.0                                                                                                                                                                   |
-| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`                                                       | Unchanged. Default `'ClassyStore'`                                                                                                                                    |
-| `enabled`                                                    | Default: on only where `process.env.NODE_ENV` can be read and is not `'production'`; off where there is no `process`. `true` turns it on anywhere [D27]               |
-| `maxAge`                                                     | New. Passed to the extension's `connect()`. 50 by default, as in the extension; it also bounds how many sent snapshots this session keeps for exact time travel [D27] |
-| `trace`, `traceLimit`, `actionsDenylist`, `actionsAllowlist` | New. Passed to the extension's `connect()` as they are [D27]                                                                                                          |
+| Option                                                       | 1.0                                                                                                                                                                             |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                                                       | Unchanged. Default `'ClassyStore'`                                                                                                                                              |
+| `enabled`                                                    | Default: on where `process.env.NODE_ENV` can be read, or a bundler replaced it, and is not `'production'`; off where there is neither (C6.1). `true` turns it on anywhere [D27] |
+| `maxAge`                                                     | New. Passed to the extension's `connect()`. 50 by default, as in the extension; it also bounds how many sent snapshots this session keeps for exact time travel [D27]           |
+| `trace`, `traceLimit`, `actionsDenylist`, `actionsAllowlist` | New. Passed to the extension's `connect()` as they are [D27]                                                                                                                    |
 
 1. `devtools` subscribes on the synchronous channel. A store method sends one
    entry, named after the method, when the outermost call returns, with one
@@ -1797,8 +1797,10 @@ before and after a change go into its commit message; the figure of the
     1.2; one that would have to rise needs a line in the decision record.
 11. **The guard form of a development-only check.** A development-only check
     is guarded by an inline read of `process.env.NODE_ENV` at its call site,
-    after a test that is cheap and almost always false, and behind
-    `typeof process`. That form becomes a floor rule of `CONSTRAINTS.md`,
+    after a test that is cheap and almost always false, inside `try`, with
+    the check inside the `if` (finding C6.1 of the stage 4 reviews: the first
+    form, behind `typeof process`, ran in no browser build). That form
+    becomes a floor rule of `CONSTRAINTS.md`,
     which names both of its checks [D36]:
     - `bun run size` bundles every entry for production, with `NODE_ENV` set
       to `production`, and fails when such a bundle holds `console.warn` or a

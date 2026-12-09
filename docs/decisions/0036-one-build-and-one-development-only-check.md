@@ -47,7 +47,9 @@ the cost limits of `CONSTRAINTS.md`.
   microtask it queues clears the mark.
 - **The guard form.** A development-only check is guarded by an inline read
   of `process.env.NODE_ENV` at its call site, after a test that is cheap and
-  almost always false, and behind `typeof process`. That form becomes a floor
+  almost always false, and behind `typeof process`; stage 4 replaced the
+  `typeof` test with a `try` around the read (finding C6.1, below). That
+  form becomes a floor
   rule of `CONSTRAINTS.md`, held by a test that bundles the built file for
   production and asserts that no development text and no `console.warn` is
   left in it. The default of `devtools({enabled})` reads the environment the
@@ -188,3 +190,60 @@ bytes gzipped, 20 more than before the fix. The development path is
 unchanged: `snapshot.cached` and `snapshot.task` stay inside the spread of
 the commit before, and `snapshot.task` stays below `snapshot.afterWrite` on
 both engines.
+
+## The form after finding C6.1
+
+The `typeof process` test made the check dead in every browser development
+build: Vite, webpack 5, Bun and esbuild replace `process.env.NODE_ENV` but
+leave `typeof process`, and a page has no `process`. So `devtools()`
+connected nothing by default there, and `lost-write` never ran. Stage 4
+replaced the test with the inline read inside `try`, the check inside the
+`if` (form B):
+
+```ts
+try {
+  if (process.env.NODE_ENV !== 'production') {
+    // the development-only check
+  }
+} catch {
+  // No `process`, and nothing replaced the read: production.
+}
+```
+
+A spike bundled each form with every bundler the repository installs, for
+development and for production, and ran the output without `process`. "yes"
+or "no" says whether the marker text and `console.warn` were in the output;
+"warn", "silent" and "throws" say what running it without `process` did.
+Form A is the `typeof` test, C sets a `let` inside `try` and tests it
+after, D is the bare read.
+
+| Bundler, build                                         | A           | B                     | C         | D         |
+| ------------------------------------------------------ | ----------- | --------------------- | --------- | --------- |
+| Unbundled page, no `process`                           | silent      | silent                | silent    | throws    |
+| Unbundled Node or Bun, `NODE_ENV` unset or development | warn        | warn                  | warn      | warn      |
+| Unbundled Node or Bun, `NODE_ENV=production`           | silent      | silent                | silent    | silent    |
+| `Bun.build`, development                               | yes, silent | yes, warn             | yes, warn | yes, warn |
+| `Bun.build`, production, minified                      | no          | no (empty `try` left) | yes       | no        |
+| esbuild 0.28, development                              | yes, silent | yes, warn             | yes, warn | yes, warn |
+| esbuild, production, minified                          | no          | no                    | yes       | no        |
+| Vite 8 build with `NODE_ENV=development`               | yes, silent | yes, warn             | yes, warn | yes, warn |
+| Vite build, `--mode production`                        | no          | no                    | yes       | no        |
+| Vite dev server (dependency and linked package)        | silent      | warn                  | warn      | warn      |
+| webpack 5, development                                 | yes, silent | yes, warn             | yes, warn | yes, warn |
+| webpack 5, production                                  | no          | no                    | yes       | no        |
+| Next.js 16 `next dev` (Turbopack supplies `process`)   | runs        | runs                  | runs      | runs      |
+| Next.js 16 `next build`                                | no          | no                    | no        | no        |
+| `@angular/build` 22, development                       | yes, silent | yes, warn             | yes, warn | yes, warn |
+| `@angular/build` 22, production                        | no          | no                    | yes       | no        |
+
+**Why B.** It is the only form that runs wherever a bundler set `NODE_ENV`
+to anything but `production`, is dropped from every production bundle, and
+never throws. Its costs: `Bun.build` leaves an empty `try {} catch {}` in
+production, and the `catch` also hides an error the check itself throws, so
+a test of a check asserts that its report appears, not only that nothing
+throws. `productionBundle.test.ts` runs the development bundle of the form
+in a `node:vm` context without `process` and sees the report, and runs the
+unbundled form there and sees none and no error. A Vite build with
+`--mode development` keeps `NODE_ENV` at `production` unless the shell or
+`.env.development` sets it; Angular's builder never defines it, and
+esbuild's own default applies: `production` when it minifies.

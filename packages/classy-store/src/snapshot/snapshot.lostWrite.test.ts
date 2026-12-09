@@ -43,6 +43,17 @@ async function snapshotAround<T extends object>(
 }
 
 describe('a lost write is reported', () => {
+  // The check runs inside `try`, so an error in it would hide the report:
+  // fields of null and undefined come before the one written.
+  it('for a field after fields that hold null and undefined', () => {
+    const raw = {none: null, missing: undefined, count: 0};
+    const store = createClassyStore(raw);
+    snapshot(store);
+    raw.count = 1;
+    snapshot(store);
+    expect(warn.mock.calls).toEqual([[lostWrite('count')]]);
+  });
+
   it('for an arrow function that writes this.count', async () => {
     class Counter {
       count = 0;
@@ -447,28 +458,63 @@ describe('how often it is reported', () => {
 });
 
 describe('where there is no process', () => {
-  it('logs nothing, and the snapshot is handed out', () => {
+  /**
+   * Run `body` with `process` replaced as `how` says: gone, `undefined`, or
+   * an object without `env`. Each makes the read throw, which counts as
+   * production (finding C6.1).
+   */
+  function withoutProcess(
+    how: 'deleted' | 'undefined' | 'no env',
+    body: () => void,
+  ) {
     const descriptor = Object.getOwnPropertyDescriptor(
       globalThis,
       'process',
     ) as PropertyDescriptor;
-    const raw = {count: 0};
-    const store = createClassyStore(raw);
-    const first = snapshot(store);
-    raw.count = 1;
-    Object.defineProperty(globalThis, 'process', {
-      value: undefined,
-      configurable: true,
-      writable: true,
-    });
-    let second: unknown;
+    if (how === 'deleted') {
+      delete (globalThis as {process?: unknown}).process;
+    } else {
+      Object.defineProperty(globalThis, 'process', {
+        value: how === 'undefined' ? undefined : {},
+        configurable: true,
+        writable: true,
+      });
+    }
     try {
-      second = snapshot(store);
+      body();
     } finally {
       Object.defineProperty(globalThis, 'process', descriptor);
     }
-    expect(second).toBe(first);
+  }
+
+  it.each(['deleted', 'undefined', 'no env'] as const)(
+    'logs nothing and throws nothing where process is %s, and the snapshot is handed out',
+    (how) => {
+      const raw = {count: 0};
+      const store = createClassyStore(raw);
+      const first = snapshot(store);
+      raw.count = 1;
+      let second: unknown;
+      withoutProcess(how, () => {
+        second = snapshot(store);
+      });
+      expect(second).toBe(first);
+      expect(warn).not.toHaveBeenCalled();
+    },
+  );
+
+  it('reports in the next task once process is back', async () => {
+    const raw = {count: 0};
+    const store = createClassyStore(raw);
+    snapshot(store);
+    raw.count = 1;
+    withoutProcess('deleted', () => {
+      snapshot(store);
+    });
     expect(warn).not.toHaveBeenCalled();
+    await nextTask();
+    snapshot(store);
+    expect(warn.mock.calls).toEqual([[lostWrite('count')]]);
   });
 });
 

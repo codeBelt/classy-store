@@ -304,6 +304,8 @@ so the first column of both tables holds the commit's subject.
 | feat(snapshot): report a lost write once, in development only                                                    | `.`             |          5,321 |      5,428 |
 | fix(snapshot): mark a store as checked in every build, so production reads the environment once per task (R1)    | `.`             |          5,341 |      5,448 |
 | fix(persist): restore a stored object or array into the live container, in place                                 | `./utils`       |          4,177 |      4,261 |
+| fix: run development-only code where a bundler replaced NODE_ENV (C6.1)                                          | `.`             |          5,346 |      5,453 |
+| fix: run development-only code where a bundler replaced NODE_ENV (C6.1)                                          | `./utils`       |          4,189 |      4,273 |
 
 ## Changes to the tooling
 

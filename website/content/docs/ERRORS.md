@@ -239,8 +239,10 @@ time.
 
 ## `lost-write`
 
-Logged once with `console.warn`, in development only: where `process` exists
-and `process.env.NODE_ENV` is not `'production'`. A snapshot was asked for,
+Logged once with `console.warn`, in development only: where
+`process.env.NODE_ENV` is not `'production'`, read by Node or Bun or replaced
+by a bundler. A page with no `process`, in which nothing replaced the
+expression, counts as production. A snapshot was asked for,
 and a field of the object behind the store had changed without a write
 through the store, so no subscriber was told and the snapshot does not show
 the change. The text is the field. It is logged once for each object, and
