@@ -319,3 +319,54 @@ describe('freezing an object that is already in a store', () => {
     expect(snapshot(store).count).toBe(1);
   });
 });
+
+describe('a same-value write to a property the raw object refuses', () => {
+  test('throws through a frozen store, and Reflect.set returns false', () => {
+    const store = createClassyStore({a: 1, list: [1]});
+    Object.freeze(store);
+    expect(() => {
+      store.a = 1;
+    }).toThrow(TypeError);
+    expect(Reflect.set(store, 'a', 1)).toBe(false);
+    expect(Reflect.set(store, 'list', store.list)).toBe(false);
+  });
+
+  test('throws through a frozen root, for a field and an element', () => {
+    const store = createClassyStore<{a: number}>(Object.freeze({a: 1}));
+    expect(() => {
+      store.a = 1;
+    }).toThrow(TypeError);
+    const list = createClassyStore(Object.freeze([1, 2]));
+    expect(Reflect.set(list, 0, 1)).toBe(false);
+  });
+
+  test('throws for one read-only field defined through the store, and the other fields take the write', () => {
+    const store = createClassyStore({a: 1, id: 0});
+    Object.defineProperty(store, 'id', {writable: false});
+    expect(() => {
+      store.id = 0;
+    }).toThrow(TypeError);
+    expect(Reflect.set(store, 'id', 0)).toBe(false);
+    expect(Reflect.set(store, 'a', 1)).toBe(true);
+    store.a = 2;
+    expect(store.a).toBe(2);
+  });
+
+  test('throws for a read-only field the object had before it became a store', () => {
+    class Entity {
+      declare readonly id: number;
+      name = 'x';
+      constructor() {
+        Object.defineProperty(this, 'id', {value: 7, enumerable: true});
+      }
+    }
+    const entity = createClassyStore(new Entity());
+    expect(Reflect.set(entity, 'id', 7)).toBe(false);
+    expect(Reflect.set(entity, 'name', 'x')).toBe(true);
+  });
+
+  test('is accepted in a store that holds no read-only property', () => {
+    const store = createClassyStore({a: 1});
+    expect(Reflect.set(store, 'a', 1)).toBe(true);
+  });
+});

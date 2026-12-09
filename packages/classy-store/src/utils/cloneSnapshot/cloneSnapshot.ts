@@ -204,8 +204,9 @@ function restoreValue(
 
 /**
  * Write `value` at `key` of `target`, or delete the key when `remove` is set,
- * noting first in `log`, if there is one, what the key held: the target, the
- * key, whether it was an own key, and its value.
+ * noting in `log`, if there is one, what the key held: the target, the key,
+ * whether it was an own key, and its value. A write that throws is not noted:
+ * it changed nothing, and taking it back would be refused the same way.
  */
 export function put(
   target: object,
@@ -215,9 +216,11 @@ export function put(
   remove?: boolean,
 ): void {
   const object = target as Record<PropertyKey, unknown>;
-  log?.push(object, key, Object.hasOwn(object, key), object[key]);
+  const had = Object.hasOwn(object, key);
+  const old = object[key];
   if (remove) delete object[key];
   else object[key] = value;
+  log?.push(object, key, had, old);
 }
 
 /**

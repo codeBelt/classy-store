@@ -846,11 +846,9 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
 
   /** One method per function, made on the first method read of this node. */
   let methods: WeakMap<object, Method> | undefined;
-  /** Set once a definition through the store made a property read-only. */
-  let lockedKeys = false;
 
   const proxy = new Proxy(target, {
-    set(_target, prop, incoming, receiver) {
+    set(_target, prop, incoming, receiver): boolean {
       internal.resumeIfDetached();
       if (trackerStack.length) refuseGetterWrite(internal, prop);
       // Store the snapshot itself, never the render-tracking proxy around it,
@@ -875,7 +873,14 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
           // An older raw graph can hold the proxy where the value is raw.
           (previousChild !== undefined && previousChild.target === value))
       )
-        return true;
+        // Nothing changes, but a property the raw object would refuse to
+        // write is refused here too (guarantees 8.3 and 8.4). Asked only of a
+        // node that holds a read-only property.
+        return (
+          !internal.lockedKeys ||
+          (Object.getOwnPropertyDescriptor(_target, prop) as PropertyDescriptor)
+            .writable === true
+        );
       const oldLength =
         Array.isArray(_target) && prop === 'length'
           ? _target.length
@@ -946,7 +951,7 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
           const known = methods?.get(value);
           if (
             known &&
-            !lockedKeys &&
+            !internal.lockedKeys &&
             !Object.isFrozen(_target) &&
             !Object.isFrozen(value)
           )
@@ -1009,7 +1014,7 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
         prop,
       ) as PropertyDescriptor;
       const isData = 'value' in own;
-      if (isReadOnly(own)) lockedKeys = true;
+      if (own.writable === false) internal.lockedKeys = true;
       if (isData) {
         // A read-only property holds its value as it is, as if frozen all
         // along; an embedded store's proxy is that value and remains a child.
@@ -1090,8 +1095,10 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
         const desc = Object.getOwnPropertyDescriptor(owner.target, key);
         // A Proxy can list a key it does not describe.
         if (!desc) continue;
-        if ('value' in desc) linkChild(owner, key, desc.value, nodes, desc);
-        else owner.ownAccessors = true;
+        if ('value' in desc) {
+          if (!desc.writable) owner.lockedKeys = true;
+          linkChild(owner, key, desc.value, nodes, desc);
+        } else owner.ownAccessors = true;
       }
     }
   }

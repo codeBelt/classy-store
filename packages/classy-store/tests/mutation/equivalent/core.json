@@ -241,5 +241,14 @@
     "replacement": "true",
     "occurrence": 1,
     "reason": "Performance only: with nothing waiting, flushSync runs one round over the empty queue, which collects no listener and ends; inside a round it returns at once. The check spares a method or batch() with no synchronous subscriber that round."
+  },
+  {
+    "file": "src/core/core.ts",
+    "scope": "createNode > proxy > set",
+    "mutator": "ConditionalExpression",
+    "original": "!internal.lockedKeys",
+    "replacement": "false",
+    "occurrence": 1,
+    "reason": "Performance only: the flag spares a descriptor read on a write that changes nothing. A node without it had no property that is not writable when it was indexed and made none so through the store, so the descriptor says writable; only a freeze or a definition of the raw object around the store, which is unspecified, could make it say otherwise."
   }
 ]

@@ -10,6 +10,11 @@ export class StoreInternal {
   isStoreRoot = false;
   /** Set once the raw object has an own accessor, so an own key may be one. */
   ownAccessors?: true;
+  /**
+   * Set once the raw object has a property that is not writable, from the
+   * start or by a definition or a freeze through the store.
+   */
+  lockedKeys?: true;
   // Each subscribe() call owns one entry, so the same callback can be
   // registered more than once and released independently.
   readonly batchedListeners = new Set<() => void>();

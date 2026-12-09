@@ -209,8 +209,8 @@ describe('sealing or closing a store through its proxy', () => {
 });
 
 describe('frozen objects: what core.frozenValues.test.ts leaves out', () => {
-  // FINDING: a frozen plain object throws on every assignment; a frozen store accepts one that changes nothing.
-  it('assigning a frozen store the value a field already holds does not throw, where the raw object does', () => {
+  // Was a finding: a frozen store accepted an assignment that changes nothing (S6 of the second independent review).
+  it('assigning a frozen store the value a field already holds throws, as the raw object does', () => {
     const raw: {count: number} = Object.freeze({count: 1});
     const store = createClassyStore(raw);
 
@@ -219,7 +219,7 @@ describe('frozen objects: what core.frozenValues.test.ts leaves out', () => {
     }).toThrow(TypeError);
     expect(() => {
       store.count = 1;
-    }).not.toThrow();
+    }).toThrow(TypeError);
     expect(() => {
       store.count = 2;
     }).toThrow(TypeError);
