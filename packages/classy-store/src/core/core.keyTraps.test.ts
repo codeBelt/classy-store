@@ -353,7 +353,7 @@ describe('an own-property check inside a getter', () => {
       }
 
       get protoC() {
-        return Object.prototype.hasOwnProperty.call(this, 'c');
+        return Reflect.apply(Object.prototype.hasOwnProperty, this, ['c']);
       }
 
       get describedC() {
