@@ -110,10 +110,15 @@ It leaked 218 bytes into the production bundle, where an inline read cost 6.
   Node, which is why the guard reads the environment after a cheap test.
 - The once-per-task form was built in stage 4 (T-56), behind the guard, and
   met the condition below on both engines.
-- A cached `snapshot()` now asks a set whether its store was compared in this
+- A cached `snapshot()` now asks a set whether its store was checked in this
   task, in every build, because a bundler cannot drop that call: about 2
   nanoseconds on Bun and 3.5 on Node, inside the cost limit on both. A
   production bundle of the main entry grows by 15 bytes gzipped.
+- The store is marked as checked in every build, before the environment is
+  read (finding R1 of the stage 4 review). Where only development marked it,
+  every cached snapshot read `process.env.NODE_ENV` in production on
+  unbundled Node, about 200 nanoseconds each. The cost in production is
+  stated below.
 - An application takes about one snapshot per store per task and pays for
   the comparison each time in development.
 
@@ -145,3 +150,41 @@ is asked for: the read of the environment, the comparison of the store's own
 fields, and the microtask that clears the mark. The snapshot ratio of
 `CONSTRAINTS.md` stays inside its limit: 3.2 against 10 on Bun, 0.82
 against 1.8 on Node (2.5 and 0.67 without the check).
+
+## Measured cost in production
+
+Two rows of the core benchmark, `snapshot.cached.production` and
+`snapshot.task.production`, are the twins of `snapshot.cached` and
+`snapshot.task` run with `NODE_ENV` set to `production`, the path of a Node
+server with no bundler. Measured in stage 4 for finding R1: three rounds,
+alternating the commit before the fix and the fix, five runs each, with
+other agents at work on the machine. The median of the three round medians,
+in nanoseconds per operation, and in brackets the lowest and highest run of
+all three rounds.
+
+| Row                          | Engine |            Before the fix |              With the fix |
+| ---------------------------- | ------ | ------------------------: | ------------------------: |
+| `snapshot.cached.production` | Bun    |           10.4 (9.4–22.6) |              13 (10–20.4) |
+| `snapshot.cached.production` | Node   |             210 (203–212) |            19 (18.1–29.4) |
+| `snapshot.task.production`   | Bun    |          31.4 (30.1–50.7) |           99.6 (91.3–232) |
+| `snapshot.task.production`   | Node   |             242 (236–252) |             304 (291–499) |
+| `snapshot.cached`            | Bun    |            7.56 (7.06–13) |          7.78 (7.22–10.3) |
+| `snapshot.cached`            | Node   |            18.7 (18–19.6) |          18.5 (17.9–26.3) |
+| `snapshot.task`              | Bun    |             359 (341–534) |             348 (342–637) |
+| `snapshot.task`              | Node   |             669 (653–686) |           682 (657–1,006) |
+| `snapshot.afterWrite`        | Bun    | 131,597 (125,117–215,906) | 128,113 (126,005–218,411) |
+| `snapshot.afterWrite`        | Node   |    55,360 (53,760–56,990) |    55,900 (53,096–81,140) |
+
+**What production pays.** On every cached snapshot, the set lookup. Once per
+store per task in which a cached snapshot is asked for: the mark, and on
+unbundled Node one read of the environment. Once per task: the microtask
+that clears the marks. On Node a cached snapshot in production costs what it
+costs in development, about 19 nanoseconds, not 210. A store's first cached
+snapshot of a task costs about 70 nanoseconds more on Bun and 60 more on
+Node than before the fix, the mark and the microtask; that is the price of
+not reading the environment on every other one. A production bundle drops
+the read and the comparison and keeps the mark: the main entry is 5,341
+bytes gzipped, 20 more than before the fix. The development path is
+unchanged: `snapshot.cached` and `snapshot.task` stay inside the spread of
+the commit before, and `snapshot.task` stays below `snapshot.afterWrite` on
+both engines.

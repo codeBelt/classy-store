@@ -55,6 +55,22 @@ It is the one row that awaits: each other sample is one synchronous loop in
 one task. The row runs with `NODE_ENV` not set, as every row does, which is
 the development path. Record 0036 compares it with `snapshot.afterWrite`.
 
+## Rows run in production
+
+Every other row runs with the environment the runner was started with,
+`NODE_ENV` not set, which is the development path. Two rows set `NODE_ENV`
+to `production` for themselves, from before their setup to their last
+sample, and put it back after:
+
+- `snapshot.cached.production`, the twin of `snapshot.cached`;
+- `snapshot.task.production`, the twin of `snapshot.task`.
+
+They time what a production application pays for the development-only
+check of record 0036 where nothing removed it: a Node server, or any code
+run with no bundler, reads `process.env.NODE_ENV` at run time. A bundle for
+production drops the read. Compare each with its twin: the production row
+should not cost more.
+
 ## How it measures
 
 - Each run is a fresh process, so one run's compiled code and heap do not carry

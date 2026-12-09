@@ -500,3 +500,74 @@ describe('in production', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 });
+
+describe('how often the environment is read by cached snapshots', () => {
+  /**
+   * Put a stand-in `process` whose `NODE_ENV` is `value` in place of the real
+   * one. It counts the reads; `restore` puts the real one back.
+   */
+  function standInProcess(value: string) {
+    const descriptor = Object.getOwnPropertyDescriptor(
+      globalThis,
+      'process',
+    ) as PropertyDescriptor;
+    const counter = {
+      reads: 0,
+      restore: () => Object.defineProperty(globalThis, 'process', descriptor),
+    };
+    const env = {
+      get NODE_ENV() {
+        counter.reads++;
+        return value;
+      },
+    };
+    Object.defineProperty(globalThis, 'process', {
+      value: {env},
+      configurable: true,
+      writable: true,
+    });
+    return counter;
+  }
+
+  it.each(['production', 'development'])(
+    'where NODE_ENV is %s, at most once per store per task',
+    async (value) => {
+      const one = createClassyStore({a: 0});
+      const two = createClassyStore({b: 0});
+      snapshot(one);
+      snapshot(two);
+      await nextTask();
+      const stand = standInProcess(value);
+      try {
+        for (let index = 0; index < 100; index++) {
+          snapshot(one);
+          snapshot(two);
+        }
+        await Promise.resolve();
+        for (let index = 0; index < 100; index++) snapshot(one);
+      } finally {
+        stand.restore();
+      }
+      expect(stand.reads).toBe(3);
+    },
+  );
+
+  it('in production, marks the store, so development waits for the next task', async () => {
+    const raw = {count: 0};
+    const store = createClassyStore(raw);
+    snapshot(store);
+    await nextTask();
+    raw.count = 1;
+    const stand = standInProcess('production');
+    try {
+      snapshot(store);
+    } finally {
+      stand.restore();
+    }
+    snapshot(store);
+    expect(warn).not.toHaveBeenCalled();
+    await Promise.resolve();
+    snapshot(store);
+    expect(warn.mock.calls).toEqual([[lostWrite('count')]]);
+  });
+});

@@ -83,6 +83,36 @@ const makeRows = () =>
 
 const noop = () => {};
 
+/** `snapshot.cached` and its production twin. */
+function setupCachedSnapshot() {
+  const store = createClassyStore(new Counter());
+  snapshot(store);
+  return (iterations) => {
+    let sum = 0;
+    for (let index = 0; index < iterations; index++) {
+      sum += snapshot(store).count;
+    }
+    return sum;
+  };
+}
+
+/** `snapshot.task` and its production twin. */
+function setupTaskSnapshot() {
+  const counter = new Counter();
+  counter.rows = makeRows();
+  const store = createClassyStore(counter);
+  snapshot(store);
+  const settled = Promise.resolve();
+  return async (iterations) => {
+    let sum = 0;
+    for (let index = 0; index < iterations; index++) {
+      sum += snapshot(store).rows.length;
+      await settled;
+    }
+    return sum;
+  };
+}
+
 /**
  * Each metric builds its state once, then returns a function that performs the
  * operation `iterations` times and returns something derived from the results,
@@ -91,7 +121,11 @@ const noop = () => {};
  * A row with `awaits` returns a promise of that number, and is timed until it
  * settles.
  *
- * @type {{name: string, about: string, awaits?: boolean, setup: () => (iterations: number) => number | Promise<number>}[]}
+ * A row with `nodeEnv` runs with `process.env.NODE_ENV` set to it, from
+ * before its setup until its last sample; every other row runs with the
+ * environment the runner was started with.
+ *
+ * @type {{name: string, about: string, awaits?: boolean, nodeEnv?: string, setup: () => (iterations: number) => number | Promise<number>}[]}
  */
 const metrics = [
   {
@@ -328,17 +362,7 @@ const metrics = [
   {
     name: 'snapshot.cached',
     about: 'Take a snapshot when nothing changed',
-    setup() {
-      const store = createClassyStore(new Counter());
-      snapshot(store);
-      return (iterations) => {
-        let sum = 0;
-        for (let index = 0; index < iterations; index++) {
-          sum += snapshot(store).count;
-        }
-        return sum;
-      };
-    },
+    setup: setupCachedSnapshot,
   },
   {
     name: 'snapshot.afterWrite',
@@ -366,21 +390,23 @@ const metrics = [
     // so a check that runs once per task runs at every one of them (decision
     // 36). The await is part of the time.
     awaits: true,
-    setup() {
-      const counter = new Counter();
-      counter.rows = makeRows();
-      const store = createClassyStore(counter);
-      snapshot(store);
-      const settled = Promise.resolve();
-      return async (iterations) => {
-        let sum = 0;
-        for (let index = 0; index < iterations; index++) {
-          sum += snapshot(store).rows.length;
-          await settled;
-        }
-        return sum;
-      };
-    },
+    setup: setupTaskSnapshot,
+  },
+  // The twins of the two rows above, run where `NODE_ENV` is `production`, as
+  // in a Node server with no bundler: the path a production application
+  // takes through the development-only check of decision 36.
+  {
+    name: 'snapshot.cached.production',
+    about: 'Take a snapshot when nothing changed, with NODE_ENV=production',
+    nodeEnv: 'production',
+    setup: setupCachedSnapshot,
+  },
+  {
+    name: 'snapshot.task.production',
+    about: `Take a cached snapshot of ${rowCount} rows, once per task, with NODE_ENV=production`,
+    awaits: true,
+    nodeEnv: 'production',
+    setup: setupTaskSnapshot,
   },
   {
     name: 'snapshot.first',
@@ -604,11 +630,27 @@ function selectMetrics(only) {
   return {names};
 }
 
+/**
+ * Time a row, with `NODE_ENV` set to its `nodeEnv` from before its setup to
+ * its last sample, and put back after it.
+ */
+async function measureInEnvironment(metric) {
+  if (metric.nodeEnv === undefined) return measure(metric);
+  const before = process.env.NODE_ENV;
+  process.env.NODE_ENV = metric.nodeEnv;
+  try {
+    return await measure(metric);
+  } finally {
+    if (before === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = before;
+  }
+}
+
 async function runChild(names) {
   const results = {};
   for (const metric of metrics) {
     if (!names.has(metric.name)) continue;
-    results[metric.name] = await measure(metric);
+    results[metric.name] = await measureInEnvironment(metric);
   }
   console.log(JSON.stringify({results, sink}));
 }

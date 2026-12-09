@@ -493,20 +493,25 @@ export function snapshot<T extends object>(proxyStore: T): Snapshot<T> {
   // Cache hit: version unchanged → return the same frozen snapshot reference.
   const cached = cachedSnapshot(internal);
   if (!cached) return buildSnapshot(internal) as Snapshot<T>;
-  // In development, once per task for a store (decision 36).
-  if (
-    !checkedStores.has(internal) &&
-    typeof process !== 'undefined' &&
-    process.env.NODE_ENV !== 'production'
-  ) {
-    reportLostWrite(internal, cached);
+  // Once per task for a store (decision 36). The mark is made in every
+  // build, so production reads the environment once per store per task, not
+  // on every cached snapshot; the comparison runs in development only.
+  if (!checkedStores.has(internal)) {
+    if (!checkedStores.size) queueMicrotask(forgetCheckedStores);
+    checkedStores.add(internal);
+    if (
+      typeof process !== 'undefined' &&
+      process.env.NODE_ENV !== 'production'
+    ) {
+      reportLostWrite(internal, cached);
+    }
   }
   return cached as Snapshot<T>;
 }
 
 // ── The development-only report of a lost write (decision 36) ─────────────────
 
-/** The stores compared in this task; a microtask empties it. */
+/** The stores checked in this task, in every build; a microtask empties it. */
 const checkedStores = new Set<StoreInternal>();
 
 /** Raw objects already reported, so one mistake is one report. */
@@ -525,8 +530,6 @@ function forgetCheckedStores(): void {
  * write further down is not seen.
  */
 function reportLostWrite(internal: StoreInternal, snap: object): void {
-  if (!checkedStores.size) queueMicrotask(forgetCheckedStores);
-  checkedStores.add(internal);
   const target = internal.target;
   if (Array.isArray(target) || reportedTargets.has(target)) return;
   for (const key of Reflect.ownKeys(target)) {

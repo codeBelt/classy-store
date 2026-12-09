@@ -302,6 +302,7 @@ so the first column of both tables holds the commit's subject.
 | feat(vue): build the snapshot at the read, subscribe to nothing on the server, and return a read-only ref        | `./vue`         |            346 |        353 |
 | feat(angular): build the snapshot at the read, update in untracked(), take an injector, check the context itself | `./angular`     |            349 |        356 |
 | feat(snapshot): report a lost write once, in development only                                                    | `.`             |          5,321 |      5,428 |
+| fix(snapshot): mark a store as checked in every build, so production reads the environment once per task (R1)    | `.`             |          5,341 |      5,448 |
 
 ## Changes to the tooling
 
