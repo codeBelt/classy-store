@@ -73,7 +73,7 @@ await Promise.resolve();
 // One STORE_UPDATE for both direct writes: count 10, step 2, doubled 20.
 ```
 
-A store method sends one entry when the outermost call returns, named after the key the method was first read under: a method that calls another sends one entry, under the outer name. An arrow function held in a field is named after its field the same way, even where its own `name` is empty. A function held under two keys has the name of the key that was read first: after `store.b = store.a`, a call of `store.b()` is named `a`. Direct writes outside a method send one `STORE_UPDATE` entry per task, from a microtask, so a loop of writes takes one snapshot. A direct write still waiting when a method returns is part of the method's entry.
+A store method sends one entry when the outermost call returns, named after the key the method was first read under: a method that calls another sends one entry, under the outer name. An arrow function held in a field is named after its field the same way, even where its own `name` is empty. A function held under two keys has the name of the key that was read first: after `store.b = store.a`, a call of `store.b()` is named `a`. Direct writes outside a method send one `STORE_UPDATE` entry per task, from a microtask, so a loop of writes takes one snapshot. A direct write still waiting when a method returns is part of the method's entry. An `async` method is one entry up to its first `await`: the writes it makes after that are direct writes, sent as `STORE_UPDATE`.
 
 ### 4. Time-travel
 

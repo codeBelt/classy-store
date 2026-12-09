@@ -282,6 +282,21 @@ function pasteBlock(data: Record<string, string>) {
 
 `pause()` skips history recording for notifications delivered while paused. `resume()` enables recording again; it does not capture an entry itself or group asynchronous edits into a transaction. `useHistoryStatus(history).isPaused` exposes this recording state. Undo/redo restoration preserves an explicit pause.
 
+Pausing keeps edits from becoming entries, not out of the history's snapshots. An undo restores a recorded entry, so it reverts every edit made after that entry, paused ones included: an edit made while paused is undone with the next recorded edit. `undo()` while paused discards the paused edits for good, and `redo()` returns to the last recorded entry, which never had them.
+
+To keep part of a store out of undo for good, such as UI state or data loaded from a server, give the history only the part that should be undone. `withHistory()` takes a nested object of a store as well as the store itself:
+
+```ts
+class EditorStore {
+  doc = {title: '', body: ''};
+  ui = {sidebarOpen: true};
+}
+
+const editorStore = createClassyStore(new EditorStore());
+// Records and restores `doc` only; `ui` is never undone.
+const history = withHistory(editorStore.doc);
+```
+
 ### Canvas with limited history
 
 For memory-sensitive applications, set a lower limit:

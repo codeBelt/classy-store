@@ -215,6 +215,33 @@ persist(userStore, {
 
 On restore, `deserialize` converts the ISO string back into a `Date` object before assigning it to `userStore.birthdate`.
 
+`properties` names top-level keys. To keep a nested field out of storage, such as a token, write a transform for its parent that leaves the field out:
+
+```ts
+class SessionStore {
+  user = {name: '', token: ''};
+}
+
+const sessionStore = createClassyStore(new SessionStore());
+
+persist(sessionStore, {
+  name: 'session',
+  storage: localStorage,
+  properties: [
+    {
+      key: 'user',
+      // The token is never written.
+      serialize: (user) => ({name: user.name}),
+      deserialize: (stored) => {
+        const name = (stored as {name?: unknown} | null)?.name;
+        if (typeof name !== 'string') throw new Error('Expected a user');
+        return {name, token: ''};
+      },
+    },
+  ],
+});
+```
+
 Native `Map` and `Set` need a transform to round-trip their entries through JSON. Replace the live field to notify persistence after an edit, or use a reactive collection for in-place updates. See the [Reactive Collections Tutorial](./REACTIVE_COLLECTIONS_TUTORIAL.md).
 
 ### `storage`
