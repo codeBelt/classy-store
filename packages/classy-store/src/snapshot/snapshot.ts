@@ -143,8 +143,14 @@ type GetterDep = {prop: string | symbol; value: unknown};
  * used for cross-snapshot memoization. When a new snapshot is created,
  * we check if the deps are still reference-equal (via structural sharing)
  * and return the cached result if so -- avoiding re-execution of the getter.
+ * The entry holds the getter function that ran: an own getter redefined
+ * through the store is another function, whose result this is not.
  */
-type GetterMemoEntry = {deps: GetterDep[]; result: unknown};
+type GetterMemoEntry = {
+  getter: () => unknown;
+  deps: GetterDep[];
+  result: unknown;
+};
 
 /**
  * Cross-snapshot getter memoization cache.
@@ -328,14 +334,17 @@ function evaluateSnapshotGetter(
   let result: unknown;
   runningGetters.push({snap: currentSnap, prop: key});
   try {
-    if (prev && areMemoizedDepsValid(currentSnap, prev.deps)) {
-      // Dependencies unchanged → reuse previous result.
+    if (
+      prev?.getter === getterFn &&
+      areMemoizedDepsValid(currentSnap, prev.deps)
+    ) {
+      // The same getter, and its dependencies unchanged → reuse its result.
       result = prev.result;
     } else {
       // Compute fresh with dep tracking.
       const computation = computeWithTracking(currentSnap, internal, getterFn);
       result = computation.result;
-      memoMap.set(key, {deps: computation.deps, result});
+      memoMap.set(key, {getter: getterFn, deps: computation.deps, result});
     }
   } finally {
     runningGetters.pop();

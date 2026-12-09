@@ -307,6 +307,8 @@ so the first column of both tables holds the commit's subject.
 | fix: run development-only code where a bundler replaced NODE_ENV (C6.1)                                          | `.`             |          5,346 |      5,453 |
 | fix: run development-only code where a bundler replaced NODE_ENV (C6.1)                                          | `./utils`       |          4,189 |      4,273 |
 | fix(devtools): handle the panel's pause button (C6.2)                                                            | `./utils`       |          4,220 |      4,305 |
+| fix(snapshot): reuse a getter's memo on a later snapshot only for the same getter                                | `.`             |          5,359 |      5,467 |
+| fix(snapshot): reuse a getter's memo on a later snapshot only for the same getter                                | `./utils`       |          4,221 |      4,306 |
 
 ## Changes to the tooling
 

@@ -882,3 +882,75 @@ describe('computed getters — a snapshot getter that reaches the live store', (
     expect(store.lines.count).toBe(0);
   });
 });
+
+describe('computed getters — an own getter redefined through the store, on snapshots', () => {
+  const define = (store: object, get: () => unknown) =>
+    Object.defineProperty(store, 'value', {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+
+  it('runs the new getter on the next snapshot when it reads the same field', () => {
+    const store = createClassyStore({
+      n: 1,
+      get value(): unknown {
+        return `old${this.n}`;
+      },
+    });
+    expect(snapshot(store).value).toBe('old1');
+
+    define(store, function (this: {n: number}) {
+      return `new${this.n}`;
+    });
+
+    expect(store.value).toBe('new1');
+    expect(snapshot(store).value).toBe('new1');
+  });
+
+  it('runs the new getter on the next snapshot when neither reads anything', () => {
+    const store = createClassyStore({
+      get value(): unknown {
+        return 1;
+      },
+    });
+    expect(snapshot(store).value).toBe(1);
+
+    define(store, () => 2);
+
+    expect(store.value).toBe(2);
+    expect(snapshot(store).value).toBe(2);
+  });
+
+  it('runs a getter deleted and added again, not the result of the old one', () => {
+    const store = createClassyStore<{n: number; value?: unknown}>({
+      n: 1,
+      get value(): unknown {
+        return this.n;
+      },
+    });
+    expect(snapshot(store).value).toBe(1);
+
+    delete store.value;
+    expect(snapshot(store).value).toBeUndefined();
+    define(store, function (this: {n: number}) {
+      return this.n * 100;
+    });
+
+    expect(store.value).toBe(100);
+    expect(snapshot(store).value).toBe(100);
+  });
+
+  it('keeps the result of an own getter across snapshots while it is the same getter', () => {
+    const store = createClassyStore({
+      list: [1],
+      other: 0,
+      get copy(): number[] {
+        return [...this.list];
+      },
+    });
+    const first = snapshot(store).copy;
+    store.other = 1;
+    expect(snapshot(store).copy).toBe(first);
+  });
+});
