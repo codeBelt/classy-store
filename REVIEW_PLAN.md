@@ -8,14 +8,14 @@ published. Not part of the published docs; delete it when the work is done.
 Read this first. Whoever finishes a stage updates its row: the state, the
 commit it ended on, and where its report is.
 
-| Stage                 | State                                                                                        | Ended on  | Report                                                                                                                    |
-| --------------------- | -------------------------------------------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Plan                  | Revised 2026-11-18 after a check against the repository at `7540662`                         |           |                                                                                                                           |
-| 1. Safety net         | Done 2026-11-18                                                                              | `5bc4008` | `review/stage-1-report.md`                                                                                                |
-| 2. Library comparison | Done 2026-11-19                                                                              | `1b426fb` | `review/stage-2-report.md`, with the eleven reports in `review/stage-2/`                                                  |
-| 3. Design review      | Done 2026-11-25. Paused from 2026-11-19 to 2026-11-24 at the owner's request                 | `b080def` | `review/stage-3-report.md`, the decision document `review/stage-3-decisions.md`, the working reports in `review/stage-3/` |
-| 4. Refactor           | In progress since 2026-11-25. "Where stage 4 stands" below has what is done and what is next |           |                                                                                                                           |
-| 5. Release            | Not started                                                                                  |           |                                                                                                                           |
+| Stage                 | State                                                                        | Ended on  | Report                                                                                                                    |
+| --------------------- | ---------------------------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Plan                  | Revised 2026-11-18 after a check against the repository at `7540662`         |           |                                                                                                                           |
+| 1. Safety net         | Done 2026-11-18                                                              | `5bc4008` | `review/stage-1-report.md`                                                                                                |
+| 2. Library comparison | Done 2026-11-19                                                              | `1b426fb` | `review/stage-2-report.md`, with the eleven reports in `review/stage-2/`                                                  |
+| 3. Design review      | Done 2026-11-25. Paused from 2026-11-19 to 2026-11-24 at the owner's request | `b080def` | `review/stage-3-report.md`, the decision document `review/stage-3-decisions.md`, the working reports in `review/stage-3/` |
+| 4. Refactor           | Done 2026-12-08, with a pause at the owner's request                         | `5c23db3` | `review/stage-4-report.md`, `review/stage-4/`                                                                             |
+| 5. Release            | Not started                                                                  |           |                                                                                                                           |
 
 ## Where stage 3 ended
 
@@ -500,8 +500,19 @@ commit. Its working results are in `review/stage-4/`.
   survived; uncommitted work in the helpers' worktrees did not. Helpers
   now commit as soon as a commit's checks pass.
 
-**Next:** land S1 to S7 and C6.1 and C6.2, then T-59, the validation matrix
-on the final commit, and the stage 4 report.
+- S1 to S7 at `35e2ecc` to `aa0bd79`, C6.1 and C6.2 at `6e50012` and
+  `2d1e003`: every finding of the reviews is fixed or documented.
+- T-59 at `5c23db3`: every budget at its final size plus 2%, the cost limits
+  tightened, the baselines recorded again. The validation matrix passed on
+  it, and `e6660a5` records the full mutation run.
+- T-59 was first pushed as `8694867`, without the line in record 0004 its
+  change to `CONSTRAINTS.md` needs, and the floor guard fails on it. The
+  corrected commit is local; replacing the pushed one needs a force-push,
+  which waits for the owner.
+- `review/stage-4-report.md` is the report of the stage.
+
+**Next:** once the force-push is settled and the pull request's CI has
+passed on the final commit, stage 5.
 
 The throwaway worktrees of the step 7 fixers are in the scratchpad, on the
 branches `step7/fix-spec`, `step7/fix-records` and `step7/fix-tasks`, which
