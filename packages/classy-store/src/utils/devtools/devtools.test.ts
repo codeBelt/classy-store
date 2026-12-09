@@ -1271,6 +1271,84 @@ describe('devtools: time travel', () => {
   });
 });
 
+// ── The panel's pause button (finding C6.2) ─────────────────────────────────
+
+describe('devtools: the pause button', () => {
+  afterEach(() => {
+    deleteExtension();
+  });
+
+  it('sends no entry while paused, for a method or a direct write', async () => {
+    const sent = fakeExtension();
+    const person = createClassyStore(new Person());
+    connect(person);
+
+    dispatch(sent[0], {type: 'PAUSE_RECORDING', status: false});
+    person.rename('b');
+    person.age = 5;
+    await Promise.resolve();
+    expect(sent[0].types).toEqual([]);
+  });
+
+  it('records again after a second press', async () => {
+    const sent = fakeExtension();
+    const person = createClassyStore(new Person());
+    connect(person);
+
+    person.rename('b');
+    dispatch(sent[0], {type: 'PAUSE_RECORDING', status: false});
+    person.rename('c');
+    dispatch(sent[0], {type: 'PAUSE_RECORDING', status: true});
+    person.rename('d');
+    person.age = 5;
+    await Promise.resolve();
+    expect(sent[0].types).toEqual(['rename', 'rename', 'STORE_UPDATE']);
+    expect(sent[0].states[1]).toEqual({name: 'd', age: 1});
+  });
+
+  it('still restores a jump while paused, and keeps the ids of later entries', () => {
+    const sent = fakeExtension();
+    const profile = createClassyStore(new Profile());
+    connect(profile);
+    profile.setWhen(new Date(5));
+
+    dispatch(sent[0], {type: 'PAUSE_RECORDING', status: false});
+    profile.rename('unrecorded');
+    dispatch(sent[0], {type: 'JUMP_TO_ACTION', actionId: 0}, {});
+    expect(profile.when.getTime()).toBe(0);
+    expect(profile.name).toBe('a');
+    expect(sent[0].types).toEqual(['setWhen']);
+
+    dispatch(sent[0], {type: 'PAUSE_RECORDING', status: true});
+    profile.setWhen(new Date(9));
+    profile.rename('b');
+    // Entry 2 is the first sent after the pause, in the extension, which
+    // recorded nothing while paused, and here.
+    dispatch(sent[0], {type: 'JUMP_TO_ACTION', actionId: 2}, {});
+    expect(profile.when).toBeInstanceOf(Date);
+    expect(profile.when.getTime()).toBe(9);
+    expect(profile.name).toBe('a');
+  });
+
+  it('still handles the other buttons while paused', () => {
+    const sent = fakeExtension();
+    const person = createClassyStore(new Person());
+    connect(person);
+    person.rename('b');
+
+    dispatch(sent[0], {type: 'PAUSE_RECORDING', status: false});
+    dispatch(sent[0], {type: 'COMMIT'});
+    expect(sent[0].inits).toEqual([
+      {name: 'a', age: 1},
+      {name: 'b', age: 1},
+    ]);
+    dispatch(sent[0], {type: 'RESET'});
+    expect(person.name).toBe('a');
+    expect(sent[0].inits).toHaveLength(3);
+    expect(sent[0].types).toEqual(['rename']);
+  });
+});
+
 // ── The default of `enabled` (decision 27, the guard form of decision 36) ────
 
 describe('devtools: enabled by default only where NODE_ENV says development', () => {

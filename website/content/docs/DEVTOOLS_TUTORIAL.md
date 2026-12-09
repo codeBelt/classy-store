@@ -119,7 +119,7 @@ A `DevtoolsHandle`, the same shape of handle that `persist()` and `withHistory()
 1. **Connect:** calls `window.__REDUX_DEVTOOLS_EXTENSION__.connect({name, ...})` with the options of the extension to create a DevTools connection.
 2. **Init:** sends the initial snapshot via `connection.init(snapshot(store))`.
 3. **Subscribe:** subscribes on the synchronous channel, `subscribe(store, ..., {sync: true})`. While at least one connection is open, the core hands each store method call to `devtools`, which runs it as one transaction and notes the key the method was read under. When the outermost method returns, the entry is sent with that name and one snapshot. Direct writes outside a method send one `STORE_UPDATE` entry per task, from a microtask.
-4. **Time-travel:** listens for `DISPATCH` messages from DevTools and restores the state they name through the same restore that `withHistory` uses for undo and redo: one transaction, no setter called, no method of the prototype touched, and no function field touched by a jump sent as JSON. The jump itself is not sent back as an entry. `JUMP_TO_STATE`, `JUMP_TO_ACTION`, `RESET`, `COMMIT`, `ROLLBACK` and `IMPORT_STATE` are handled.
+4. **Time-travel:** listens for `DISPATCH` messages from DevTools and restores the state they name through the same restore that `withHistory` uses for undo and redo: one transaction, no setter called, no method of the prototype touched, and no function field touched by a jump sent as JSON. The jump itself is not sent back as an entry. `JUMP_TO_STATE`, `JUMP_TO_ACTION`, `RESET`, `COMMIT`, `ROLLBACK`, `IMPORT_STATE` and `PAUSE_RECORDING` are handled.
 5. **Dispose:** unsubscribes from the store and removes the DevTools message listener.
 
 ## Use Cases
@@ -223,12 +223,13 @@ The whole restore is one transaction. It is not sent back as an entry, but an ed
 
 The panel's other buttons:
 
-| Message        | What `devtools()` does                                                      |
-| -------------- | --------------------------------------------------------------------------- |
-| `RESET`        | Restores the state at `devtools()` time and starts the panel again from it  |
-| `COMMIT`       | Starts the panel again from the current state; the store does not change    |
-| `ROLLBACK`     | Restores the committed state the extension sends and starts the panel again |
-| `IMPORT_STATE` | Restores the last state of the imported history and sends that history back |
+| Message           | What `devtools()` does                                                                  |
+| ----------------- | --------------------------------------------------------------------------------------- |
+| `RESET`           | Restores the state at `devtools()` time and starts the panel again from it              |
+| `COMMIT`          | Starts the panel again from the current state; the store does not change                |
+| `ROLLBACK`        | Restores the committed state the extension sends and starts the panel again             |
+| `IMPORT_STATE`    | Restores the last state of the imported history and sends that history back             |
+| `PAUSE_RECORDING` | Stops sending entries until it is pressed again; jumps and the other buttons still work |
 
 Persistence transforms apply only to storage restoration.
 

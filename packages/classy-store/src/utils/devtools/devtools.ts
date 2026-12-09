@@ -98,7 +98,8 @@ function named(
  * one `STORE_UPDATE` entry, from a microtask.
  * A jump, `RESET`, `ROLLBACK` and `IMPORT_STATE` restore the store's data
  * fields in one transaction, through the restore `withHistory` uses; a jump to
- * an entry this session sent restores the snapshot it sent.
+ * an entry this session sent restores the snapshot it sent. While the
+ * panel's pause button is pressed, no entry is sent.
  *
  * @param proxyStore - A reactive proxy created by `createClassyStore()`.
  * @param options - Optional configuration.
@@ -191,7 +192,11 @@ export function devtools<T extends object>(
     connection.init(shown(keep(snapshot(proxyStore))));
   }
 
+  // The panel's pause button: while it is paused, no entry is sent.
+  let paused = false;
+
   function send(type: string): void {
+    if (paused) return;
     connection.send({type}, shown(keep(snapshot(proxyStore))));
   }
 
@@ -276,6 +281,10 @@ export function devtools<T extends object>(
         return;
       case 'COMMIT':
         init();
+        return;
+      case 'PAUSE_RECORDING':
+        // Each press toggles; jumps and the other buttons still work.
+        paused = !paused;
         return;
       case 'ROLLBACK':
         restore(parse(message.state), true);
