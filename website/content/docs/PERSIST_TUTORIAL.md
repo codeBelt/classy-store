@@ -427,7 +427,11 @@ state across requests.
 and with it every write: a handle writes only after it has read, so nothing
 is saved until `rehydrate()` has been called, and a `save()` before it
 rejects. An edit made before then stays in the store, wins for the field it
-changed when the read restores a record, and is saved after the read. It does
+changed when the read restores a record, and is saved after the read. With
+`syncTabs`, a storage event from another tab changes nothing before the first
+`rehydrate()` either: it restores nothing and turns no saving on.
+`rehydrate()` reads the storage as it is when it is called, so nothing the
+event carried is lost. It does
 not replace snapshot preparation for streamed or selective hydration. If no manual timing is needed, omit it and
 let the effect's `persist()` call start automatic hydration.
 

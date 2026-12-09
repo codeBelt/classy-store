@@ -158,6 +158,9 @@ export function persist<T extends object>(
   // ── Mutable state shared by handle closures ─────────────────────────────
 
   let disposed = false;
+  // With skipHydration, until the first rehydrate(): a storage event then
+  // changes nothing, so nothing is restored or saved before it (R3).
+  let waiting = skipHydration;
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
   let hydratedFlag = false;
   let expiredFlag = false;
@@ -559,7 +562,7 @@ export function persist<T extends object>(
 
   /** Handler for `window.storage` events. */
   function onStorageEvent(event: StorageEvent): void {
-    if (disposed) return;
+    if (disposed || waiting) return;
     if (event.key !== name) return;
     // An event from another area is about another record, when the areas can
     // be compared. An event without an area can only come from a script.
@@ -674,6 +677,7 @@ export function persist<T extends object>(
 
     async rehydrate() {
       assertActive();
+      waiting = false;
       expiredFlag = false;
       status.update(readStatus());
       await hydrateFromStorage();

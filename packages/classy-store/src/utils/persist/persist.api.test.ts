@@ -115,6 +115,8 @@ describe('persist public API', () => {
       onError,
     });
     handles.push(handle);
+    // With skipHydration, a storage event acts after the first rehydrate() (R3).
+    await handle.rehydrate();
     globalThis.dispatchEvent(
       new StorageEvent('storage', {
         key: 'tab-expiration-error',

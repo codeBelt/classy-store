@@ -245,6 +245,9 @@ describe('persist debounce and reads', () => {
         },
       });
       handles.push(handle);
+      // With skipHydration, a storage event acts after the first rehydrate()
+      // (R3); that read restores the record, and the edit is made after it.
+      if (trigger !== 'clear()') await handle.rehydrate();
       store.count = 1;
       await tick();
       expect(clock.pending).toBe(1);

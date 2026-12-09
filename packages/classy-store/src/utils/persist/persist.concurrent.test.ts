@@ -79,6 +79,12 @@ describe('persist async operation ordering', () => {
       );
       try {
         if (trigger === 'storage') {
+          // With skipHydration, a storage event acts after the first
+          // rehydrate() (R3). That read finds nothing, so the event restores.
+          const record = saved;
+          saved = null;
+          await handle.rehydrate();
+          saved = record;
           globalThis.dispatchEvent(
             new StorageEvent('storage', {key: 'draft', newValue: saved}),
           );
@@ -134,12 +140,13 @@ describe('persist async operation ordering', () => {
             },
             {sync: true},
           );
+          let saved: string | null = record;
           const handle = persist(store, {
             name: 'draft',
             skipHydration: trigger !== 'initial',
             syncTabs: trigger === 'storage',
             storage: {
-              getItem: () => record,
+              getItem: () => saved,
               setItem: write,
               removeItem: () => {},
             },
@@ -147,6 +154,11 @@ describe('persist async operation ordering', () => {
           handles.push(handle);
           try {
             if (trigger === 'storage') {
+              // With skipHydration, a storage event acts after the first
+              // rehydrate() (R3). That read finds nothing.
+              saved = null;
+              await handle.rehydrate();
+              saved = record;
               globalThis.dispatchEvent(
                 new StorageEvent('storage', {key: 'draft', newValue: record}),
               );
@@ -265,17 +277,23 @@ describe('persist async operation ordering', () => {
         ? subscribe(store, normalize, {sync})
         : undefined;
       const saved = JSON.stringify({version: 0, state: {count: 1, other: 2}});
+      let stored: string | null = saved;
       const setItem = mock((_key: string, _value: string) => {});
       const handle = persist(store, {
         name: 'draft',
         skipHydration: true,
         syncTabs: storageEvent,
-        storage: {getItem: () => saved, setItem, removeItem: () => {}},
+        storage: {getItem: () => stored, setItem, removeItem: () => {}},
       });
       handles.push(handle);
       stop ??= subscribe(store, normalize, {sync});
       try {
         if (storageEvent) {
+          // With skipHydration, a storage event acts after the first
+          // rehydrate() (R3). That read finds nothing.
+          stored = null;
+          await handle.rehydrate();
+          stored = saved;
           globalThis.dispatchEvent(
             new StorageEvent('storage', {key: 'draft', newValue: saved}),
           );

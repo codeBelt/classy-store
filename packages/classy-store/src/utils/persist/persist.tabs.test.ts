@@ -63,7 +63,7 @@ describe('persist storage listener', () => {
     expect(listeners.size).toBe(0);
   });
 
-  test('a storage event that still reaches a disposed handle is ignored', () => {
+  test('a storage event that still reaches a disposed handle is ignored', async () => {
     const listeners = trackStorageListeners();
     const store = createClassyStore({count: 0});
     const handle = persist(store, {
@@ -73,6 +73,8 @@ describe('persist storage listener', () => {
       syncTabs: true,
     });
     handles.push(handle);
+    // Before the first rehydrate() an event is ignored anyway (R3).
+    await handle.rehydrate();
     // Some event targets, happy-dom among them, still call a listener that
     // was removed while the event was being delivered.
     const registered = [...listeners];
@@ -361,5 +363,114 @@ describe('a storage event from another storage area (decision 25)', () => {
     expect(localStorage.getItem('k')).toBe(
       JSON.stringify({version: 2, state: {n: 9}}),
     );
+  });
+});
+
+describe('with skipHydration, a storage event before the first rehydrate() changes nothing (R3)', () => {
+  const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const record = (state: object) => JSON.stringify({version: 0, state});
+  function shared(initial: string | null) {
+    const backing: {
+      saved: string | null;
+      writes: number;
+      storage: StorageAdapter;
+    } = {
+      saved: initial,
+      writes: 0,
+      storage: {
+        getItem: () => backing.saved,
+        setItem: (_name: string, value: string) => {
+          backing.saved = value;
+          backing.writes++;
+        },
+        removeItem: () => {
+          backing.saved = null;
+        },
+      } as StorageAdapter,
+    };
+    return backing;
+  }
+  const arrive = (newValue: string | null) =>
+    globalThis.dispatchEvent(new StorageEvent('storage', {key: 'k', newValue}));
+
+  test.each([
+    ['a record', record({a: 9})],
+    ['a removal', null],
+  ])(
+    'an event with %s restores nothing and turns no saving on, and rehydrate() then reads the storage as it is',
+    async (_, newValue) => {
+      const backing = shared(record({a: 5}));
+      const store = createClassyStore({a: 1, b: 1});
+      const handle = persist(store, {
+        name: 'k',
+        storage: backing.storage,
+        skipHydration: true,
+        syncTabs: true,
+      });
+      handles.push(handle);
+
+      backing.saved = newValue;
+      arrive(newValue);
+      expect(store.a).toBe(1);
+      expect(handle.isHydrated).toBe(false);
+      expect(handle.getSnapshot().lastError).toBeNull();
+      store.b = 2;
+      await tick();
+      expect(backing.writes).toBe(0);
+      await expect(handle.save()).rejects.toThrow('[persist-unread]');
+      expect(backing.saved).toBe(newValue);
+
+      backing.saved = record({a: 7});
+      await handle.rehydrate();
+      expect(store.a).toBe(7);
+      expect(store.b).toBe(2);
+      await tick();
+      expect(backing.saved).toBe(record({a: 7, b: 2}));
+    },
+  );
+
+  test('an event that arrives while the first read is in flight turns saving on', async () => {
+    let finishRead!: (value: string | null) => void;
+    const backing = shared(null);
+    backing.storage.getItem = () =>
+      new Promise<string | null>((resolve) => {
+        finishRead = resolve;
+      });
+    const store = createClassyStore({a: 1});
+    const handle = persist(store, {
+      name: 'k',
+      storage: backing.storage,
+      syncTabs: true,
+    });
+    handles.push(handle);
+
+    arrive(record({a: 9}));
+    expect(store.a).toBe(9);
+    store.a = 10;
+    await tick();
+    finishRead(record({a: 2}));
+    await handle.hydrated;
+    await tick();
+
+    expect(store.a).toBe(10);
+    expect(backing.saved).toBe(record({a: 10}));
+  });
+
+  test('an event after rehydrate() acts as it does without skipHydration', async () => {
+    const backing = shared(null);
+    const store = createClassyStore({a: 1});
+    const handle = persist(store, {
+      name: 'k',
+      storage: backing.storage,
+      skipHydration: true,
+      syncTabs: true,
+    });
+    handles.push(handle);
+    await handle.rehydrate();
+
+    arrive(record({a: 9}));
+
+    expect(store.a).toBe(9);
+    expect(backing.writes).toBe(0);
   });
 });
