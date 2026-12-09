@@ -14,7 +14,7 @@ From 1.0.0, `@codebelt/classy-store` follows [semantic versioning](https://semve
 
 ## What it does not cover
 
-- Behaviour the reference calls unspecified. Where it says what happens today, that is a description, not a promise.
+- Behaviour the reference calls unspecified, listed under [What 1.x keeps](./API_REFERENCE.md#what-1x-keeps). Where it says what happens today, that is a description, not a promise.
 - The text of a message after its code, and the text of anything logged.
 - Anything the entry points do not export, and the internals of what they hand out beyond what the reference describes, such as the prototype object behind a class snapshot.
 - Size and speed. Both are measured on every change and kept within budgets, but a release may move them.

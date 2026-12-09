@@ -688,7 +688,7 @@ Restoring an entry makes the store's data fields match it, in one transaction. I
 
 ## What 1.x keeps
 
-The signatures on this page, and the behaviour this page and the guides it links to describe, change only in a major release. A 1.x release may add exports and error codes; it renames and removes none. The codes are listed in [Errors and warnings](./ERRORS.md).
+The signatures on this page, and the behaviour this page and the guides it links to describe, change only in a major release. A 1.x release may add exports and error codes; it renames and removes none. The codes are listed in [Errors and warnings](./ERRORS.md), and [Versioning and deprecation](./VERSIONING.md) says what each kind of release may change and how an API is deprecated.
 
 What these pages do not describe is unspecified, and may change in a minor release. So is the following, even where a guide says what it does today:
 
