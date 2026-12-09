@@ -49,7 +49,8 @@ Call the composable synchronously in `setup()` / `<script setup>` or inside
 without an active scope, and stops subscribing when that scope is stopped. A
 ref read after its scope stopped holds the last value it was told of.
 
-The ref is typed `Readonly<Ref<Snapshot<T>>>`, and a write to `.value` throws a
+The ref is typed `Readonly<Ref<Snapshot<T>>>`. It is a custom ref, not a
+`shallowRef`, so `isShallow()` on it is `false`. A write to `.value` throws a
 `TypeError` with the code [`vue-readonly`](./ERRORS.md#vue-readonly). Change
 state through store methods. For inputs, use `:value` with an action in
 `@input`, or a writable `computed` that reads the snapshot and writes through a

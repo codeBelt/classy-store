@@ -45,6 +45,8 @@ Import from the entry that owns the API. Core, collections, and utilities do not
 | `@codebelt/classy-store/solid`        | `useClassyStore`                                                                                  | —                                                                                                                                                                                                                          |
 | `@codebelt/classy-store/angular`      | `injectClassyStore`                                                                               | —                                                                                                                                                                                                                          |
 
+Each framework entry needs its framework as a peer dependency. Every peer dependency is optional; the [framework support table](./index.md#framework-support) gives the ranges. The package declares Node 22 or later in `engines.node`, has one production dependency, `proxy-compare`, pinned to an exact version, and ships one build, with no `development` or `production` export condition.
+
 ESM and CommonJS callers using the same package installation can pass stores
 between them. For example, a utility loaded with `require('@codebelt/classy-store/utils')`
 can call `withHistory(store)` on a store created by an ESM import.
@@ -88,7 +90,7 @@ See the [Angular guide](./ANGULAR.md) for inputs, keyed lists, and cleanup.
 
 ### `createClassyStore(instance)`
 
-Wraps a class instance or plain object in a reactive proxy. Passing the same instance or its store proxy again returns the existing proxy. Mutations notify framework adapters synchronously: once per direct write, and once per store method, setter call or array operation. Ordinary subscribers receive a batched notification in a microtask.
+Wraps a class instance or plain object in a reactive proxy. Passing the same instance or its store proxy again returns the existing proxy; passing a nested proxy, or the object behind one, returns that nested proxy. Mutations notify framework adapters synchronously: once per direct write, and once per store method, setter call or array operation. Ordinary subscribers receive a batched notification in a microtask.
 
 ```typescript
 const myStore = createClassyStore(new MyClass());
@@ -102,14 +104,20 @@ const myStore = createClassyStore(new MyClass());
 - **A property that is read-only and not configurable**, for example after `Object.freeze(store)`, hands out its function as it is, unbound. Make a property read-only through the store, or freeze the object: a property made read-only on your own object behind the store, after the store has handed out its method, throws on the next read
 - **A class with an arrow-function field** writes to the raw object from that field, and no subscriber hears it, unless it extends [`ClassyStore`](#classystore). Extend `ClassyStore`, or use a prototype method
 - **A setter** is a transaction, as a method is: a setter that writes two fields notifies a synchronous subscriber once, when it returns or throws
-- **Getters** cache results from the store properties they read. Initialize optional fields used in getters, including fields whose initial value is `undefined`
+- **A write that changes nothing notifies no one**: an equal value, and a `delete` of a key that is not there, which returns `true`
+- **`Object.defineProperty` through the store is a write**, as an assignment is: subscribers are told when the value, the getter, the kind of property or its enumerability changes, and the next snapshot shows it. Every descriptor reaches your object; none is refused. A getter that read a property redefined or deleted this way runs again at its next read. `Object.freeze(store)` works and notifies no one
+- **Getters** cache results from the store properties they read. A getter is lazy: a write runs no getter, and a getter runs again only when it is read after something it read through `this` changed. A getter that calls a function held in a field runs again after that field is replaced. A getter that read another getter which threw runs again once that getter can succeed. Getters that read each other in a cycle throw [`getter-cycle`](./ERRORS.md#getter-cycle), and the other getters keep working. Initialize optional fields used in getters, including fields whose initial value is `undefined`
 - **A getter that asks `key in this`, or lists the keys of `this`** (`Object.keys`, `Object.entries`, `for...in`, a spread), runs again when a key is added or deleted, or a definition changes whether a key is enumerable. An own-property check inside a getter (`Object.hasOwn(this, key)`, `this.hasOwnProperty(key)`, `Object.getOwnPropertyDescriptor(this, key)`) is not tracked in 1.0: the getter keeps its answer after the key is added or deleted. Use `key in this`
-- **A getter must not write to the store it reads.** An assignment, a `delete` or a definition on the getter's own object while it runs throws, on the store and on a snapshot, in strict code and in code that is not strict, a `TypeError` with the code [`getter-write`](./ERRORS.md#getter-write), also when a method the getter calls makes the write; nothing is written and no subscriber is told. A write to another store and a store built inside a getter are allowed. A getter records only what it reads from its own object: one that reads another store or a static is not recomputed when that changes. Hold the other store as a field
+- **A getter must not write to the store it reads.** An assignment, a `delete` or a definition on the getter's own object while it runs throws, on the store and on a snapshot, in strict code and in code that is not strict, a `TypeError` with the code [`getter-write`](./ERRORS.md#getter-write), whichever way the write gets there: a method the getter calls, a reference to the store, or an arrow method of a `ClassyStore` subclass; nothing is written and no subscriber is told. A write to another store and a store built inside a getter are allowed. A getter records only what it reads from its own object: one that reads another store or a static is not recomputed when that changes. Hold the other store as a field
 - **A class's prototype** is read once per key and remembered. Changing a prototype after its first read through a store (hot reloading, test doubles, patching a class) is unspecified. Today: a getter redefined on the class runs its new body at its next recompute; a getter removed or replaced by a value is seen at its next recompute; an override added nearer the instance is not seen; and a getter added for a key that was read as missing is seen but not memoized
-- **Nested plain objects, arrays, and reactive collections** share a single proxy per object. Retained rows stay reactive after reordering or filtering. A separately created store embedded by its proxy, or by the raw object it was made from, stays reactive too; the store keeps raw objects in the raw object, never proxies. Ordinary nested class instances remain opaque; a class opts in with [`static [PROXYABLE] = true`](#proxyable). An instance of a class that extends [`ClassyStore`](#classystore) is a store already, and is reactive wherever it is placed. Two cases hand an object out as it is, with no proxy: an object frozen before it reached the store, and a property defined through the store as read-only with an object as its value
+- **Nested plain objects, arrays, and reactive collections** share a single proxy per object, however the object is reached and in however many stores it sits. Retained rows stay reactive after reordering or filtering. A separately created store embedded by its proxy, or by the raw object it was made from, stays reactive too; the store keeps raw objects in the raw object, never proxies. Ordinary nested class instances remain opaque; a class opts in with [`static [PROXYABLE] = true`](#proxyable). An instance of a class that extends [`ClassyStore`](#classystore) is a store already, and is reactive wherever it is placed. Two cases hand an object out as it is, with no proxy: an object frozen before it reached the store, and a property defined through the store as read-only with an object as its value
 - **A plain object from another realm**, made in an iframe or a Node `vm` context, is state like any other plain object: it is proxied, and frozen in snapshots. Do not freeze a raw object behind the store once the store holds it: a read through the store of a nested object below a property frozen that way throws a `TypeError`. Freeze through the store instead (`Object.freeze(store.settings)`)
 - **`includes`, `indexOf` and `lastIndexOf` on a list** find an object in the store by the object you pushed, its proxy or a snapshot of it, and give the nearest index of any of them. Any other element, such as a snapshot kept as a value, a frozen object or a `Date`, is found by reference, as in a plain array, and a primitive as the native method finds it. A reactive collection matches every member by identity instead; see [Reactive collections](./REACTIVE_COLLECTIONS_TUTORIAL.md)
 - **Frozen objects**, snapshots included, are kept by reference as immutable values and are not proxied. Replace the field to publish a change; see [Frozen objects are values](./TUTORIAL.md#frozen-objects-are-values)
+- **An array in a store carries its indices and `length` only.** A named property written to an array, such as `list.label = 'x'`, stays on the live array and is left out of every snapshot
+- **The native rules of your object hold through the store.** Keys come in your object's order, and holes in an array stay holes. A write your object refuses, on a frozen, sealed or read-only target, throws a `TypeError` in strict code, and `Reflect.set` and `Reflect.deleteProperty` return `false` for it
+- **An object that leaves the store**, for example when its list is replaced, keeps working through the proxy you hold: it takes reads and writes, its subscriptions keep working and new ones can be made, and its snapshots work. The store it left is no longer told of its writes. Put back, it is the same proxy
+- **The library keeps no strong reference** to a store that nothing else references, in a runtime that has `WeakRef`
 
 Keep the returned proxy as the mutable store. Writes to the original instance
 or raw nested objects bypass notifications and snapshot invalidation. See the
@@ -176,7 +184,7 @@ const snap = useClassyStore(myStore);
 // Store updates are filtered using tracked property reads
 ```
 
-Returns a tracking proxy. Properties your component reads are automatically tracked. Committed reads remain associated with each reused immutable snapshot object, so memoized calculations and children stay reactive even when they skip property reads on a later render. Abandoned renders do not publish their reads. Unchanged snapshots and nested tracked values retain their references across parent re-renders.
+Returns a tracking proxy. Properties your component reads are automatically tracked. It is safe for a snapshot that holds a cycle. Committed reads remain associated with each reused immutable snapshot object, so memoized calculations and children stay reactive even when they skip property reads on a later render. Abandoned renders do not publish their reads. Unchanged snapshots and nested tracked values retain their references across parent re-renders.
 
 Auto-tracking requires native `WeakRef` support (ES2021). Tracking dependencies use weak references so cached child proxies do not keep obsolete collection snapshots alive. Applications still own references they explicitly retain, and stores prepared for hydration deliberately retain their initial snapshot while that store remains reachable.
 
@@ -371,6 +379,10 @@ Reads a snapshot with frozen copies of the root state, nested plain objects, arr
 
 A snapshot of a class instance is an instance of the class: `instanceof` and `constructor` give the class. Its class getters are not own keys: they sit, memoized, on one object per class that inherits from the class prototype, so `Object.getPrototypeOf(snapshot)` is that object for a class with a getter. A spread or a serialised snapshot (`{...snap}`, `JSON.stringify`, `structuredClone`) carries data, not computed values; name a computed value to copy it. A getter of an object literal stays an own accessor of the snapshot, listed where the store lists it. A snapshot of a reactive collection does not list `size`; `snap.size` reads it. Inside a snapshot getter `this` is the frozen snapshot, read through a tracker: it has the store's keys, and is an instance of the class.
 
+Taking a snapshot runs no getter; a getter runs when it is read. Getters on one snapshot share one memo, so a getter that two others read runs once per snapshot. A second `snapshot()` with no write in between returns the same object. A named property of an array is not in the snapshot. A store that refers to itself gives a frozen snapshot with the same cycle in it, and everything on the cycle gets a new snapshot on every write to any part of it; see [Keep mutations inside the proxy](./TUTORIAL.md#keep-mutations-inside-the-proxy).
+
+In development only, when a field of your object has changed without a write through the store, `snapshot()` logs it once with `console.warn` and the code [`lost-write`](./ERRORS.md#lost-write).
+
 ```typescript
 import {snapshot} from '@codebelt/classy-store';
 
@@ -383,11 +395,11 @@ const snap = snapshot(myStore);
 
 ### `subscribe(store, callback, options?)`
 
-Returns an unsubscribe function. By default the callback runs in a microtask, and the writes made before that microtask runs give one call. With `{sync: true}` it runs before the write returns: after each direct write, and once after each store method, setter call or array operation.
+Returns an unsubscribe function. The callback receives no arguments; read the store or take a snapshot inside it. By default the callback runs in a microtask, and the writes made before that microtask runs give one call. With `{sync: true}` it runs before the write returns: after each direct write, and once after each store method, setter call or array operation.
 
-A subscription observes the subtree of the proxy it is given. Pass a store to observe all of it, or a nested proxy such as `store.user` to observe only that object and what it contains; a change to a sibling field does not notify it. The subscription follows the object itself, so it keeps working when the object moves to another field or another store.
+A subscription observes the subtree of the proxy it is given. Pass a store to observe all of it, or a nested proxy such as `store.user` to observe only that object and what it contains; a change to a sibling field does not notify it. The subscription follows the object itself, so it keeps working when the object moves to another field or another store. A subscription on an object that has left the store lasts while you hold the store, the object or the unsubscribe function.
 
-Each call is its own registration. Subscribing the same callback twice produces two notifications per change, and each returned function removes only its own registration.
+Each call is its own registration. Subscribing the same callback twice produces two notifications per change, and each returned function removes only its own registration. Once its unsubscribe function has been called, the library keeps no strong reference to the callback, in a runtime that has `WeakRef`.
 
 Subscribers are called in rounds, in the order they subscribed. A subscriber hears only writes made after `subscribe()` returned, and none after its unsubscribe function returned, also when it is removed or added by another subscriber in the middle of a round: a subscriber added during a round hears the next change, not the one in flight.
 
@@ -403,7 +415,7 @@ subscribe(
 );
 ```
 
-Delivery stops after 100 rounds, for a subscriber that writes on every call or subscribers that write to each other. It is reported once with `console.error` and the code [`delivery-loop`](./ERRORS.md#delivery-loop), the store keeps the writes, and the subscribers that were waiting are called at the next write.
+Delivery stops after 100 rounds, for a subscriber that writes on every call or subscribers that write to each other. It is reported once with `console.error` and the code [`delivery-loop`](./ERRORS.md#delivery-loop), the store keeps the writes, and the subscribers that were waiting are called at the next write to the object they observe.
 
 A subscriber's error is caught and logged with `console.error`, as it was thrown. The write stays applied, the other subscribers of the round are called, the subscriber stays subscribed, and the code that wrote is not told: a direct write does not throw, and a store method or `batch()` returns its value or throws its own error. The rejection of an `async` subscriber is caught and logged the same way; it is not awaited. If `console.error` itself throws, as in a test setup that fails on console output, the round goes on and the writer is still not told.
 
@@ -673,6 +685,25 @@ history.dispose();
 Restoring an entry makes the store's data fields match it, in one transaction. It goes down into nested objects and arrays and writes only what differs: a field the entry does not have is deleted, an unchanged branch is left untouched, so selectors reading it do not re-run, and an object that is still live is put back and restored in place, so a row a component holds and every untouched row stay the objects they were. An object that was frozen, sealed or given a read-only key after the entry, and would refuse a write, is replaced by an unlocked copy. When the store itself would refuse, `undo()` and `redo()` throw a `TypeError` with the code [`restore-locked`](./ERRORS.md#restore-locked) before anything is written, and the history does not move.
 
 > See the [withHistory Tutorial](./HISTORY_TUTORIAL.md).
+
+## What 1.x keeps
+
+The signatures on this page, and the behaviour this page and the guides it links to describe, change only in a major release. A 1.x release may add exports and error codes; it renames and removes none. The codes are listed in [Errors and warnings](./ERRORS.md).
+
+What these pages do not describe is unspecified, and may change in a minor release. So is the following, even where a guide says what it does today:
+
+- The order in which different objects, owners and stores are notified of one write.
+- How calls nest when a subscriber writes, where the microtask of a batched round falls among your own microtasks, and what a framework binding of another store shows inside one delivery round.
+- Where a subscriber's error is reported, and the text of an error message after its code.
+- Whether a getter runs more often than it needs to stay correct, and whether an error a getter threw is cached.
+- What a getter does that writes to another object of its own store: a child, a parent or the root.
+- What a prototype changed after its first read through a store does.
+- What a function read from a snapshot does when it is called.
+- An assignment to a snapshot. A key that only a class setter defines reaches that setter, which runs with the snapshot as `this` and fails on its write.
+- What reflection hands out: `Object.getOwnPropertyDescriptor(store, key)` and `structuredClone(store)`.
+- Anything done through your object behind a store, such as a property made read-only there after the store handed out its method, and a write to the backing array of a reactive collection.
+- A store made from a function or from a typed array.
+- Behaviour in a runtime without `WeakRef` or `FinalizationRegistry`, beyond working.
 
 ## React Compiler compatibility
 

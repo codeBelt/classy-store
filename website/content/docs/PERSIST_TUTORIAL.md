@@ -315,13 +315,17 @@ are limited to same-tab contexts sharing that storage area; async and custom
 adapters do not emit browser storage events themselves. `syncTabs` installs a
 browser event listener, so leave it disabled in environments without that API.
 
-Use a distinct key across storage areas. The listener matches the event's key
-and checks its latest value in the emitting area. A same-key event from another
-storage area can therefore update this store too.
+When `storage` is a `Storage`, such as `localStorage`, an event from another
+storage area is ignored, so a `sessionStorage` record under the same key does
+not reach this store. An event without a storage area, which only a script can
+make, is accepted. A custom adapter that is not a `Storage` cannot be compared
+with the event's area, so it accepts a same-key event from any area: give its
+record a key of its own.
 
-Storage deletion events are ignored. Calling `handle.clear()` in one tab does
-not reset another tab's in-memory state. To broadcast a reset, assign the desired
-data and save it, as the logout example does above.
+A storage deletion event changes no state. Calling `handle.clear()` in one tab
+does not reset another tab's in-memory state; it only lets a handle that was not
+writing write again. To broadcast a reset, assign the desired data and save it,
+as the logout example does above.
 
 An event whose value has already been replaced in its storage area is ignored.
 This prevents a delayed event from rolling a newer local save back in the UI.
@@ -754,7 +758,10 @@ async function saveAndContinue(continueNavigation: () => void) {
 
 `save()` cancels the pending debounce timer and requests a write of the current
 state immediately. It waits behind earlier writes, including when a synchronous
-adapter's prior operation is still settling. Browser unload handlers cannot
+adapter's prior operation is still settling. With a synchronous storage, the
+first `clear()` of a task, and the first `save()` of a task on a handle that
+writes, reach the storage before they return; a later call in the same task
+waits behind it. Browser unload handlers cannot
 guarantee that queued or async writes finish.
 
 ### `dispose()` (Stop persisting)
