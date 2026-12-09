@@ -41,14 +41,14 @@ that range fails.
 | Function coverage            | At least 100% of functions in every source file                                                                                            | `bun run test:coverage`                  | CI                                         |
 | Mutation                     | At most 0 unexplained surviving mutants in the target files                                                                                | `bun run test:mutation`                  | Before a commit that touches a target file |
 | Size of each entry           | The main entry within its budget, every other entry adding no more than its budget, every budget within its ceiling, all in `budgets.json` | `bun run size`                           | CI                                         |
-| Read cost on Bun             | At most 20 times a forwarding Proxy                                                                                                        | `bun run benchmark:core --check`         | Before a commit to library source          |
-| Write cost on Bun            | At most 3.2 times a forwarding Proxy                                                                                                       | `bun run benchmark:core --check`         | Before a commit to library source          |
-| Cached getter cost on Bun    | At most 41 times a forwarding Proxy read                                                                                                   | `bun run benchmark:core --check`         | Before a commit to library source          |
-| Cached snapshot cost on Bun  | At most 10 times a forwarding Proxy read                                                                                                   | `bun run benchmark:core --check`         | Before a commit to library source          |
-| Read cost on Node            | At most 2.5 times a forwarding Proxy                                                                                                       | `bun run benchmark:core:node --check`    | Before a commit to library source          |
-| Write cost on Node           | At most 1.7 times a forwarding Proxy                                                                                                       | `bun run benchmark:core:node --check`    | Before a commit to library source          |
-| Cached getter cost on Node   | At most 5.3 times a forwarding Proxy read                                                                                                  | `bun run benchmark:core:node --check`    | Before a commit to library source          |
-| Cached snapshot cost on Node | At most 1.8 times a forwarding Proxy read                                                                                                  | `bun run benchmark:core:node --check`    | Before a commit to library source          |
+| Read cost on Bun             | At most 7.2 times a forwarding Proxy                                                                                                       | `bun run benchmark:core --check`         | Before a commit to library source          |
+| Write cost on Bun            | At most 2.2 times a forwarding Proxy                                                                                                       | `bun run benchmark:core --check`         | Before a commit to library source          |
+| Cached getter cost on Bun    | At most 17 times a forwarding Proxy read                                                                                                   | `bun run benchmark:core --check`         | Before a commit to library source          |
+| Cached snapshot cost on Bun  | At most 4.8 times a forwarding Proxy read                                                                                                  | `bun run benchmark:core --check`         | Before a commit to library source          |
+| Read cost on Node            | At most 1.9 times a forwarding Proxy                                                                                                       | `bun run benchmark:core:node --check`    | Before a commit to library source          |
+| Write cost on Node           | At most 1.2 times a forwarding Proxy                                                                                                       | `bun run benchmark:core:node --check`    | Before a commit to library source          |
+| Cached getter cost on Node   | At most 3.0 times a forwarding Proxy read                                                                                                  | `bun run benchmark:core:node --check`    | Before a commit to library source          |
+| Cached snapshot cost on Node | At most 1.1 times a forwarding Proxy read                                                                                                  | `bun run benchmark:core:node --check`    | Before a commit to library source          |
 | Package shape                | No problem from publint in strict mode or from arethetypeswrong                                                                            | `bun run check:package`                  | CI                                         |
 | Browsers and frameworks      | No failure in the browser, React, Vue, Svelte, Angular, Solid and Next.js suites                                                           | The workflows under `.github/workflows/` | CI                                         |
 
@@ -77,7 +77,9 @@ The commands read those files; this table is the record of why.
   commit that grows an entry sets its budget to the new measured size plus 2%
   and adds a line with the measured size to record 0004; no budget passes its
   ceiling.
-- **Cost.** Each limit is the highest of five baseline runs times 1.2. A cost
+- **Cost.** Each limit is the highest of five baseline runs times 1.2,
+  rounded up to two significant figures; the limits were set again at the
+  end of stage 4 (decision 4, T-59), from the baselines recorded then. A cost
   is a ratio to a Proxy that only forwards, timed in the same process, so it
   holds on another machine. The limits differ by engine because a forwarding
   Proxy costs about 2 nanoseconds on Bun and about 22 on Node.
@@ -90,7 +92,7 @@ The commands read those files; this table is the record of why.
 | React commit timings         | `packages/classy-store/tests/performance/baseline.json` | The same.                                                                                                        |
 | React memory retention       | `packages/classy-store/tests/memory/baseline.json`      | Must not grow. The harness fails on its own when cleanup leaves anything behind.                                 |
 | Lint warnings                | 4                                                       | Must not grow.                                                                                                   |
-| Mutants listed as unkillable | 78                                                      | Each needs a labelled reason, which the runner enforces. The 25 that mark dead code should go down.              |
+| Mutants listed as unkillable | 68                                                      | Each needs a labelled reason, which the runner enforces. The 9 that mark dead code should go down.               |
 
 ## Exceptions
 

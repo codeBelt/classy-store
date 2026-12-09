@@ -1,50 +1,50 @@
 {
-  "bun": "1.4.4",
+  "bun": "1.4.5",
   "entries": {
     ".": {
-      "minified": 10709,
-      "gzip": 3661,
+      "minified": 15878,
+      "gzip": 5415,
       "added": 0
     },
     "./utils": {
-      "minified": 17828,
-      "gzip": 6347,
-      "added": 2686
+      "minified": 27171,
+      "gzip": 9637,
+      "added": 4222
     },
     "./collections": {
-      "minified": 13460,
-      "gzip": 4388,
-      "added": 727
+      "minified": 19027,
+      "gzip": 6291,
+      "added": 876
     },
     "./react": {
-      "minified": 15247,
-      "gzip": 5323,
-      "added": 1662
+      "minified": 20417,
+      "gzip": 7072,
+      "added": 1657
     },
     "./react/server": {
-      "minified": 11063,
-      "gzip": 3814,
-      "added": 153
+      "minified": 16231,
+      "gzip": 5569,
+      "added": 154
     },
     "./vue": {
-      "minified": 11322,
-      "gzip": 3941,
-      "added": 280
+      "minified": 16591,
+      "gzip": 5750,
+      "added": 335
     },
     "./svelte": {
-      "minified": 11126,
-      "gzip": 3843,
-      "added": 182
+      "minified": 16266,
+      "gzip": 5585,
+      "added": 170
     },
     "./angular": {
-      "minified": 11301,
-      "gzip": 3932,
-      "added": 271
+      "minified": 16615,
+      "gzip": 5758,
+      "added": 343
     },
     "./solid": {
-      "minified": 11361,
-      "gzip": 3973,
-      "added": 312
+      "minified": 16516,
+      "gzip": 5725,
+      "added": 310
     }
   }
 }
