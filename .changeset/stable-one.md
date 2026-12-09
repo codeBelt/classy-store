@@ -2,7 +2,7 @@
 "@codebelt/classy-store": major
 ---
 
-Release 1.0.0, the first stable version. The public API and its behavior are now covered by semantic versioning.
+Release 1.0.0, the first stable version. The public API and its behavior are now covered by semantic versioning; the documentation's "Versioning and deprecation" page says what that covers and how an API is deprecated.
 
 **Breaking changes**
 
