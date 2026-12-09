@@ -1,4 +1,8 @@
-import {describe, expect, it} from 'bun:test';
+import {describe, expect, it, mock} from 'bun:test';
+import {runInNewContext} from 'node:vm';
+import {createClassyStore, snapshot, subscribe} from '../../index';
+import {cloneSnapshotValue} from '../cloneSnapshot/cloneSnapshot';
+import {withHistory} from '../history/history';
 import {
   canProxy,
   findGetterDescriptor,
@@ -260,5 +264,126 @@ describe('canProxy — additional', () => {
       configurable: true,
     });
     expect(canProxy(opaque)).toBe(false);
+  });
+});
+
+// ── An object from another realm (decision 9) ─────────────────────────────────
+
+/** Evaluate an expression in a fresh `vm` context: another realm. */
+const foreign = <T>(source: string): T => runInNewContext(`(${source})`) as T;
+
+/** Flush the queueMicrotask-based batching. */
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+describe('a plain object from another realm', () => {
+  it('is a plain object, and so is one inside it; a class instance, a Date and a Map from there are not', () => {
+    const value = foreign<{inner: object}>('{inner: {n: 1}}');
+
+    expect(Object.getPrototypeOf(value)).not.toBe(Object.prototype);
+    expect(isPlainObject(value)).toBe(true);
+    expect(isPlainObject(value.inner)).toBe(true);
+    expect(canProxy(value)).toBe(true);
+    expect(isPlainObject(foreign('new (class Model {})()'))).toBe(false);
+    expect(canProxy(foreign('new (class Model {})()'))).toBe(false);
+    expect(canProxy(foreign('new Date(0)'))).toBe(false);
+    expect(canProxy(foreign('new Map()'))).toBe(false);
+  });
+
+  it('is not one unless its prototype both ends the chain and has Object as its constructor', () => {
+    const proto = Object.create(null) as {constructor?: unknown};
+    proto.constructor = function Other() {};
+    const fake = Object.create(proto);
+    const noConstructor = Object.create(Object.create(null));
+    const notLast = Object.create(
+      Object.create(Object.prototype, {constructor: {value: Object}}),
+    );
+
+    expect(isPlainObject(fake)).toBe(false);
+    expect(isPlainObject(noConstructor)).toBe(false);
+    expect(isPlainObject(notLast)).toBe(false);
+  });
+
+  it('notifies once for a write to it and once for a write to a row of a list inside it', () => {
+    const store = createClassyStore({
+      settings: foreign<{theme: string; rows: {n: number}[]}>(
+        "{theme: 'light', rows: [{n: 1}]}",
+      ),
+    });
+    const listener = mock(() => {});
+    subscribe(store, listener, {sync: true});
+
+    store.settings.theme = 'dark';
+    expect(listener).toHaveBeenCalledTimes(1);
+    store.settings.rows[0].n = 2;
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(snapshot(store).settings).toEqual({
+      theme: 'dark',
+      rows: [{n: 2}],
+    });
+  });
+
+  it('is frozen in a snapshot, and so is an object inside it', () => {
+    const store = createClassyStore({
+      settings: foreign<{inner: {n: number}}>('{inner: {n: 1}}'),
+    });
+    const snap = snapshot(store);
+
+    expect(Object.isFrozen(snap.settings)).toBe(true);
+    expect(Object.isFrozen(snap.settings.inner)).toBe(true);
+  });
+
+  it('leaves a class instance, a Date and a Map from another realm as they are', () => {
+    const model = foreign<object>('new (class Model { n = 1 })()');
+    const date = foreign<Date>('new Date(0)');
+    const map = foreign<Map<string, number>>('new Map([["a", 1]])');
+    const store = createClassyStore({model, date, map});
+
+    expect(store.model).toBe(model);
+    expect(store.date).toBe(date);
+    expect(store.map).toBe(map);
+    expect(snapshot(store).model).toBe(model);
+  });
+
+  it('proxies an object with no prototype, as before', () => {
+    const dictionary = Object.create(null) as Record<string, number>;
+    dictionary.a = 1;
+    const store = createClassyStore({dictionary});
+    const listener = mock(() => {});
+    subscribe(store, listener, {sync: true});
+
+    store.dictionary.a = 2;
+
+    expect(store.dictionary).not.toBe(dictionary);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(Object.isFrozen(snapshot(store).dictionary)).toBe(true);
+  });
+
+  it('is copied, with its prototype, by the copy that persist and withHistory restore', () => {
+    const value = foreign<{inner: {n: number}}>('{inner: {n: 1}}');
+
+    const copy = cloneSnapshotValue(value, new WeakMap()) as typeof value;
+
+    expect(copy).not.toBe(value);
+    expect(copy.inner).not.toBe(value.inner);
+    expect(copy).toEqual({inner: {n: 1}});
+    expect(Object.getPrototypeOf(copy)).toBe(Object.getPrototypeOf(value));
+  });
+
+  it('is restored by withHistory after a write inside it', async () => {
+    const store = createClassyStore({
+      settings: foreign<{inner: {n: number}}>('{inner: {n: 1}}'),
+    });
+    const history = withHistory(store);
+    try {
+      store.settings.inner.n = 2;
+      await tick();
+      history.undo();
+
+      expect(store.settings.inner.n).toBe(1);
+      store.settings.inner.n = 3;
+      expect(snapshot(store).settings.inner.n).toBe(3);
+    } finally {
+      history.dispose();
+    }
   });
 });

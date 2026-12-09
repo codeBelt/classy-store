@@ -108,11 +108,17 @@ test('search, copy Markdown, and the React demo work from the project subpath', 
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], {
     origin: new URL(page.url()).origin,
   });
-  await page
+  const search = page
     .locator('[data-search-full]:visible, [data-search]:visible')
-    .first()
-    .click();
-  await page.getByRole('combobox').fill('Angular 22');
+    .first();
+  const combobox = page.getByRole('combobox');
+  // A click that lands before the page hydrates opens nothing (CI saw this
+  // once), so click again until the search dialog is open.
+  await expect(async () => {
+    await search.click();
+    await expect(combobox).toBeVisible({timeout: 1_000});
+  }).toPass();
+  await combobox.fill('Angular 22');
   const result = page
     .getByRole('option')
     .filter({hasText: 'Angular 22'})

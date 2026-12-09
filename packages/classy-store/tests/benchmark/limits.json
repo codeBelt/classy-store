@@ -1,0 +1,14 @@
+{
+  "bun": {
+    "read": 7.2,
+    "write": 2.2,
+    "getter": 17,
+    "snapshot": 4.8
+  },
+  "node": {
+    "read": 1.9,
+    "write": 1.2,
+    "getter": 3.0,
+    "snapshot": 1.1
+  }
+}

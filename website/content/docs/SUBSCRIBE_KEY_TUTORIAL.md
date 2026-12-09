@@ -73,10 +73,10 @@ Subscribing captures the initial value. The callback receives current and previo
 
 ## How It Works
 
-Under the hood, `subscribeKey` wraps the existing `subscribe()` + `snapshot()` APIs:
+Under the hood, `subscribeKey` wraps `subscribe()` and hands the callback what a snapshot of the store holds under the key, without taking a snapshot of the whole store:
 
-1. Captures an initial snapshot and stores `snapshot[key]` as the previous value.
-2. On each batched notification (or each mutation with `sync: true`), takes a new snapshot and compares `snapshot[key]` with the previous value via `Object.is()`.
+1. Reads the value under the key and stores it as the previous value. A primitive, a function and a value the store keeps by reference (a `Date`, a frozen object) are read live; an object of the store is snapshotted alone, which gives the same frozen object a whole snapshot holds there; a getter is read from a snapshot of the store.
+2. On each batched notification (or, with `sync: true`, after each direct write and once after each store method or array operation), reads the value again the same way and compares it with the previous value via `Object.is()`. A write elsewhere in the store costs no snapshot of the rest of it.
 3. If different, updates the stored previous value and calls the callback with `(currentValue, previousValue)`.
 
 Because `snapshot()` uses structural sharing, unchanged sub-trees return the same reference. This makes the `Object.is()` comparison efficient — no deep equality checks are needed.

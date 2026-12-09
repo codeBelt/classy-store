@@ -1,0 +1,74 @@
+[
+  {
+    "file": "src/utils/cloneSnapshot/cloneSnapshot.ts",
+    "scope": "restoreInPlace",
+    "mutator": "ConditionalExpression",
+    "original": "snapshot(live) === state",
+    "replacement": "false",
+    "occurrence": 1,
+    "reason": "Performance only: for a state from outside the snapshot is never the state, and for a recorded one an object whose snapshot is still the recorded one has nothing that differs, so the check finds no write to refuse and the restore in place writes nothing; only its mark in the map is new, and a second reference to it reaches the same live object either way. The check saves a check and a walk of every unchanged row (K1)."
+  },
+  {
+    "file": "src/utils/cloneSnapshot/cloneSnapshot.ts",
+    "scope": "restoreInto",
+    "mutator": "EqualityOperator",
+    "original": "i < state.length",
+    "replacement": "i <= state.length",
+    "occurrence": 1,
+    "reason": "No effect: the extra index is `state.length`, whose recorded value is `undefined`. Where the live list is no longer, it holds `undefined` there too and nothing is written; where it is longer, `undefined` is written there and the length set next cuts it off, in the same transaction."
+  },
+  {
+    "file": "src/utils/cloneSnapshot/cloneSnapshot.ts",
+    "scope": "restoreInto",
+    "mutator": "ConditionalExpression",
+    "original": "!Object.is(list[i], value)",
+    "replacement": "true",
+    "occurrence": 1,
+    "reason": "No effect: the store's set trap returns without writing or notifying when an own key already holds the value (or the proxy of the raw object it holds), so writing an element that is already there changes nothing."
+  },
+  {
+    "file": "src/utils/cloneSnapshot/cloneSnapshot.ts",
+    "scope": "restoreInto",
+    "mutator": "ConditionalExpression",
+    "original": "list.length !== state.length",
+    "replacement": "true",
+    "occurrence": 1,
+    "reason": "No effect: the store's set trap returns without writing or notifying when `length` already holds the value, so a length that is already right is not written, also on an array whose length is read-only."
+  },
+  {
+    "file": "src/utils/cloneSnapshot/cloneSnapshot.ts",
+    "scope": "restoreInto",
+    "mutator": "ConditionalExpression",
+    "original": "!has",
+    "replacement": "true",
+    "occurrence": 2,
+    "reason": "No effect: forcing the write writes a value the key already holds, and the store's set trap returns without writing or notifying for that."
+  },
+  {
+    "file": "src/utils/cloneSnapshot/cloneSnapshot.ts",
+    "scope": "restoreInto",
+    "mutator": "ConditionalExpression",
+    "original": "!has || !Object.is(target[key], value)",
+    "replacement": "true",
+    "occurrence": 1,
+    "reason": "No effect: an own key that already holds the value (a primitive, the raw object behind a live proxy, or the function behind a method read through the store) is left alone by the store's set trap, which returns without writing or notifying."
+  },
+  {
+    "file": "src/utils/cloneSnapshot/cloneSnapshot.ts",
+    "scope": "restoreInto",
+    "mutator": "ConditionalExpression",
+    "original": "!Object.is(target[key], value)",
+    "replacement": "true",
+    "occurrence": 1,
+    "reason": "No effect: an own key that already holds the value (a primitive, the raw object behind a live proxy, or the function behind a method read through the store) is left alone by the store's set trap, which returns without writing or notifying."
+  },
+  {
+    "file": "src/utils/cloneSnapshot/cloneSnapshot.ts",
+    "scope": "restoreInto",
+    "mutator": "EqualityOperator",
+    "original": "i < list.length",
+    "replacement": "i <= list.length",
+    "occurrence": 1,
+    "reason": "No effect: the extra entry notes the index at the list's length, which is not an own key. Undoing it deletes that missing key, which changes nothing (decision 8), and the entry for the length, undone last, sets the length the list had."
+  }
+]

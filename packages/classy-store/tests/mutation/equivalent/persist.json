@@ -1,0 +1,20 @@
+[
+  {
+    "file": "src/utils/persist/persist.ts",
+    "scope": "persist",
+    "mutator": "StringLiteral",
+    "original": "'shallow'",
+    "replacement": "''",
+    "occurrence": 1,
+    "reason": "No effect: `merge` is only ever tested with `typeof merge === 'function'`. Any value that is not a function takes the shallow path, so the text of the default is never read."
+  },
+  {
+    "file": "src/utils/persist/persist.ts",
+    "scope": "persist",
+    "mutator": "ConditionalExpression",
+    "original": "prop.transform",
+    "replacement": "true",
+    "occurrence": 1,
+    "reason": "No effect: the map is only read with `get()`. An entry that holds `undefined` reads back exactly like a missing entry."
+  }
+]

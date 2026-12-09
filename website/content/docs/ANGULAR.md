@@ -18,15 +18,20 @@ the normal source suite also runs in Firefox and WebKit.
 
 ## Signals, inputs, and lists
 
-Call `injectStore(store)` in an Angular injection context, such as a component
+Call `injectClassyStore(store)` in an Angular injection context, such as a component
 field initializer, constructor, or provider factory. It returns a readonly
 `Signal<Snapshot<T>>`. Read `state()` in templates and Angular `computed()`
 functions; write through the original store or its methods.
 
+Outside an injection context, for example in `ngOnInit` or an event handler,
+pass an injector: `injectClassyStore(store, {injector: this.injector})`, with
+`private injector = inject(Injector)` on the component. The subscription then
+belongs to that injector's `DestroyRef`.
+
 ```ts
 import {ChangeDetectionStrategy, Component, computed} from '@angular/core';
 import {createClassyStore} from '@codebelt/classy-store';
-import {injectStore} from '@codebelt/classy-store/angular';
+import {injectClassyStore} from '@codebelt/classy-store/angular';
 
 class FormStore {
   text = 'Hello';
@@ -67,7 +72,7 @@ const formStore = createClassyStore(new FormStore());
   `,
 })
 export class FormComponent {
-  readonly state = injectStore(formStore);
+  readonly state = injectClassyStore(formStore);
   readonly uppercase = computed(() => this.state().text.toUpperCase());
 
   setText(event: Event) {
@@ -90,11 +95,19 @@ and removals through the store also update the snapshot.
 
 ## Timing and zoneless rendering
 
-Store notifications update the Angular signal synchronously. Immediately after
-an action, reading `state()` or a dependent `computed()` returns current values.
-Angular still schedules and coalesces effects and DOM rendering. Multiple writes
-are not a transaction: imperative reads between writes can see intermediate state.
-Ordinary `subscribe(store, listener)` callbacks still batch in a microtask.
+A store write marks the Angular signal as changed synchronously, and the
+snapshot is taken at the signal's next read. Immediately after an action,
+reading `state()` or a dependent `computed()` returns current values. Angular
+still schedules and coalesces effects and DOM rendering. Multiple direct writes
+outside a store method are not a transaction: imperative reads between writes
+can see intermediate state, and each write notifies Angular. A loop of them
+still takes one snapshot at the next read; wrap it in `batch()` to notify
+Angular once. Ordinary `subscribe(store, listener)` callbacks still batch in a
+microtask.
+
+A store method called while an Angular `computed()` or a template expression
+runs may write the store: the adapter updates its signal outside Angular's
+tracking, so the write is not lost and Angular reports no error.
 
 Angular 22 uses zoneless rendering by default. Bootstrap the standalone component
 with `bootstrapApplication(FormComponent)` from `@angular/platform-browser`;
@@ -104,7 +117,7 @@ When testing scheduled rendering, wait for `ApplicationRef.whenStable()` or
 `ComponentFixture.whenStable()` instead of masking scheduling with manual
 `detectChanges()` calls.
 
-## Cleanup and migration
+## Cleanup
 
 The subscription belongs to the injected `DestroyRef`. A component-scoped call
 unsubscribes when that component is destroyed; a service or provider factory
@@ -112,14 +125,13 @@ uses its injector's lifetime. A root-provided service therefore keeps its
 subscription until the application is destroyed. Separate calls subscribe
 independently. Remounting reads the store's current state.
 
-Calls outside an injection context or after its destruction throw without
-registering a listener. Destroyed consumers ignore pending notifications,
-including destruction during an in-progress store notification.
-
-To migrate, update your Angular packages to the same stable Angular 22 release
-and use its compatible TypeScript toolchain. The `injectStore(store)` signature and `/angular` import
-path are unchanged. Signal reads now update immediately rather than waiting for
-the core subscription microtask. There is no adapter timing option.
+A call outside an injection context without `injector`, or in a context or
+with an injector that is already destroyed, throws
+[`angular-no-context`](./ERRORS.md#angular-no-context) without registering a
+listener, in development and production builds alike. Destroyed consumers
+ignore pending notifications, including destruction during an in-progress store
+notification; a signal read after destruction holds the last value it was told
+of.
 
 See the [Angular example](https://github.com/codeBelt/classy-store/tree/main/examples/angular)
 for a zoneless application with inputs, a class getter, Angular computed state,

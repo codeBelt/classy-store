@@ -82,7 +82,7 @@ export const todoStore = createClassyStore(new TodoStore());
 
 Key points:
 
-- Prototype methods mutate state by assigning to `this` through the proxy. Arrow-function fields cannot be rebound; see [method constraints](#dont-use-arrow-functions-for-methods).
+- Prototype methods mutate state by assigning to `this` through the proxy. An arrow-function field writes to the raw object unless the class extends `ClassyStore`; see [arrow-function methods](#arrow-function-methods-need-classystore).
 - `get` accessors cache derived values until their tracked store dependencies change. Keep them pure; time and external variables are not tracked dependencies.
 - Nested plain objects and arrays (like `items` and each item inside it) are automatically wrapped in child proxies. `item.done = true` triggers a notification just like a top-level write.
 
@@ -160,7 +160,7 @@ const filtered = useClassyStore(todoStore, (state) => state.filtered);
 const remaining = useClassyStore(todoStore, (state) => state.remaining);
 ```
 
-If a getter's dependency changes, it may produce a new array or object even when its contents compare equal. `shallowEqual` can help in that case too, if its one-level comparison matches what the component renders.
+If a getter's dependency changes, it runs again and returns a new array or object, even when the result compares equal to the last one: a getter does not compare its results. Every reader of it then renders again, also an auto-tracked component that reads it. Where that matters, read the getter through a selector with `shallowEqual`, if its one-level comparison matches what the component renders.
 
 > **When to use:** When a selector or getter allocates new objects or arrays with equivalent contents. Selecting an unchanged stored property or primitive already works with `Object.is`.
 
@@ -197,11 +197,11 @@ function NameInput() {
 }
 ```
 
-If upgrading from 0.6.x, remove the React `sync` option and `UseClassyStoreOptions` imports. Keep `isEqual` if you use custom selector equality. The low-level `subscribe()` API retains its batching and optional `sync` setting.
+## Batching and transactions
 
-## Batching
+Ordinary `subscribe()` callbacks batch notifications in a microtask. Framework adapters, including React's, are notified synchronously, so a controlled input sees its new value within the event that changed it.
 
-Ordinary `subscribe()` callbacks batch notifications in a microtask. React subscriptions instead notify after each mutation. React batches the resulting renders within an event handler, so a method that updates several fields can commit their final state together. This is not a transaction: selectors and getters may run between writes.
+A store method is a transaction. Its writes take effect immediately, so the method reads its own changes, but synchronous subscribers are notified once, when the outermost method returns or throws. A selector or a component never observes the state halfway through a method.
 
 ```ts
 class FormStore {
@@ -211,26 +211,40 @@ class FormStore {
   count = 0;
 
   submit(name: string, email: string) {
-    this.name = name; // immediately notifies React
-    this.email = email; // immediately notifies React
-    this.submitted = true; // React batches renders in an event handler
-  }
+    this.name = name;
+    this.email = email;
+    this.submitted = true;
+  } // React is notified once, here
 
   incrementMany(n: number) {
     for (let i = 0; i < n; i++) {
-      this.count++; // each write notifies React
+      this.count++;
     }
-  }
+  } // one notification, not n
 }
 ```
 
-For ordinary subscribers, `incrementMany(100)` produces one notification. React may check its selected value on every write; use efficient selectors and avoid depending on an exact render count outside an event handler.
+A class setter is a transaction too: `store.full = 'Grace Hopper'` through a setter that writes `first` and `last` notifies once, with both written. Array methods called on store state work the same way: `store.items.sort()`, `unshift()`, `splice()` or a `forEach()` that edits every row is one notification and one new snapshot of the list, however many elements moved.
 
-Mutations separated by `await` can commit separately, allowing loading and result states to appear — see [Async Patterns](#async-patterns) below.
+A write made directly on the store outside any method, such as `store.count++` in an event handler, notifies by itself. A plain loop of such writes therefore notifies once per write, and each notification rebuilds the snapshots on the changed path. Put loops and multi-field updates in a store method, or wrap them in `batch()` when the writes belong outside the store:
+
+```ts
+import {batch} from '@codebelt/classy-store';
+
+batch(() => {
+  for (const row of incoming) {
+    listStore.items.push(row);
+  }
+}); // one notification, not one per row
+```
+
+`batch()` returns its callback's result and nests with store methods and with other batches; the outermost call notifies. Its callback must be synchronous: `batch(async () => { ... })` does not compile, and a native `async` function throws [`batch-async`](./ERRORS.md#batch-async) before it runs, because the writes after an `await` would land after `batch()` returned. Await between two batches instead.
+
+An `async` method is a transaction up to its first `await`. Each write after an `await` notifies on its own unless it happens inside another method call, which lets loading and result states appear separately. See [Async Patterns](#async-patterns) below.
 
 ## Snapshots
 
-`snapshot()` freezes copies of the root state and nested plain objects, arrays, and reactive collections. A snapshot of an ordinary class instance preserves its prototype. Array snapshots copy the length and occupied indices, preserving holes. Keep named or symbol-keyed metadata on a surrounding object if you need it in the snapshot.
+`snapshot()` freezes copies of the root state and nested plain objects, arrays, and reactive collections. A snapshot of a class instance is an instance of the class; for a class with getters its prototype is derived from the class's, as [Snapshots carry data, getters stay on the class](#snapshots-carry-data-getters-stay-on-the-class) explains. Array snapshots copy the length and occupied indices, preserving holes. Keep named or symbol-keyed metadata on a surrounding object if you need it in the snapshot.
 
 Opaque values such as native `Date`, `Map`, `Set`, functions, and ordinary nested class instances retain their references. Newly allocated getter results retain their own mutability. Treat all snapshot values as readonly and perform actions on the live store.
 
@@ -264,6 +278,8 @@ const unsub = subscribe(counterStore, () => {
 ```
 
 > **When to use:** Analytics events, `localStorage` persistence, WebSocket bridges, or any side effect that should react to store changes but isn't a React component.
+
+`subscribe()` on a nested object observes that object's subtree. If the object later leaves the store, for example when its list is replaced, the subscription keeps working on the object as a store of its own. It lasts while you hold the store, the object or the unsubscribe function; call the unsubscribe function when you are done with it.
 
 ## Nested State & Structural Sharing
 
@@ -382,7 +398,7 @@ How it works:
 
 ## Async Patterns
 
-Async methods work naturally. React is notified as each field changes, and pending asynchronous work lets it commit the loading state before the result arrives.
+Async methods work naturally. The writes before the first `await` are one transaction, and each write after an `await` notifies React on its own, so the loading state commits before the result arrives.
 
 ```ts
 class PostStore {
@@ -558,35 +574,87 @@ counterStore.count++;
 
 When every state change goes through a method, you can search for callers of that method to understand how your state changes. When state is set directly from dozens of components, tracking down bugs becomes much harder.
 
-### Don't use arrow functions for methods
+### Arrow-function methods need `ClassyStore`
 
-Arrow function properties (`handler = () => {}`) are own properties whose `this` is lexically bound to the raw class instance at construction time. `.bind()` cannot override an arrow function's `this`, so when the proxy's GET trap binds it to the proxy receiver, the bind is silently ignored. Mutations inside the arrow function bypass the SET trap entirely — no notifications, no reactivity.
+An arrow function property (`increment = () => {}`) captures `this` when the object is constructed. In a class wrapped with `createClassyStore(new X())`, that is the raw instance, not the store: its writes bypass the proxy, and no subscriber hears them. The same goes for a method bound in the constructor, and for a timer, listener or request the constructor starts.
+
+Extend `ClassyStore` and the constructor returns the store, so `this` is the store from the first line: field initialisers, the constructor body, arrow-function fields and whatever the constructor starts all write through it. An arrow-function field is then a method like any other: one transaction per call.
 
 ```ts
-class IncorrectStore {
+import {ClassyStore, createClassyStore} from '@codebelt/classy-store';
+
+class TimerStore extends ClassyStore {
+  seconds = 0;
+
+  constructor() {
+    super();
+    setInterval(() => {
+      this.seconds++; // `this` is the store: reactive
+    }, 1000);
+  }
+
+  // ✅ An arrow method: `this` is the store
+  reset = () => {
+    this.seconds = 0;
+  };
+}
+
+const timerStore = new TimerStore(); // already a store
+
+class PlainStore {
   count = 0;
 
   // ❌ Arrow function — `this` is the raw object, mutations are invisible
   increment = () => {
-    this.count++; // bypasses the proxy SET trap
+    this.count++;
   };
-}
 
-class CorrectStore {
-  count = 0;
-
-  // ✅ Prototype method — `this` is bound to the proxy by the GET trap
-  increment() {
-    this.count++; // goes through the proxy SET trap → reactive
+  // ✅ Prototype method — `this` is the store when called through it
+  add() {
+    this.count++;
   }
 }
+
+const plainStore = createClassyStore(new PlainStore());
 ```
 
-The same limitation applies to methods bound to the raw instance in its constructor. JavaScript `#private` fields also cannot be accessed through a proxy receiver; use ordinary fields for reactive state.
+A few things follow:
+
+- **Call an arrow method on the store.** Taken from a snapshot it still writes the store, since its `this` is the store, but one write at a time and not as one transaction. A prototype method read from a snapshot is the plain function, and one that writes `this` throws there.
+- **A callback held in a field is compared on a snapshot**, where it is the function you stored: `snapshot(store).onSave === cb`. Read through the store, it is the store's method of it.
+- **A constructor runs once per store made.** Under React's `StrictMode`, `useLocalStore` makes two stores in development, so a constructor that starts a timer starts two. Start timers and listeners from a method you call in an effect.
+- **A class that has to extend another class** cannot extend `ClassyStore`: use `createClassyStore(new X())` and prototype methods.
+- **A class that extends `ClassyStore` is reactive wherever it is placed**, in another store or in a list, with no marker.
+
+### `#private` fields are never state
+
+The store cannot see a `#private` field and a snapshot cannot hold one: a write to it notifies no one, a getter that reads it is not recomputed, and reading that getter on a snapshot, which is what every framework binding does, throws a `TypeError`. In a class that extends `ClassyStore`, a `#private` field or method can be used by code that runs on the live store, for example to hold a timer or an abort controller. Without the base class, a method that touches one throws. For state that should be private, use TypeScript's `private` keyword: it is an ordinary field.
+
+### Which functions are methods
+
+A method is a function the store binds to itself and runs as one transaction: synchronous subscribers hear once, when it returns. Every function on an object's prototype chain is a method, except `constructor`.
+
+A function an object holds in its own field is a method too, when you read it through the store: an arrow function, a shorthand method, a `function` declaration or expression, a generator, an `async` or a bound function. A class, a built-in constructor such as `Date`, a frozen function, a store and a function in an array are data, and are handed out as they are.
+
+A class is told by its `prototype`, which a class has read-only. A constructor written as a `function`, or a class compiled to ES5 with a writable `prototype`, is a method: read through the store, its static members are missing and `instanceof` against what you read is false, though `new store.Ctor()` still builds a `Ctor` and leaves the store alone. Hold such a constructor outside the store, or freeze it.
+
+The store never changes your objects. The object you passed in and every snapshot hold each function as you wrote it. Only a read through the store hands out the method.
+
+So a function read through the store is not the function you stored: `store.onSave === cb` is false, and `store.onSave === store.onSave` is true. Compare on a snapshot: `snapshot(store).onSave === cb`.
+
+A method read through the store ignores the `this` its caller passes; it always runs on the store. A function read from a snapshot or from your own object runs with the `this` its caller gives.
+
+Writing a method you read back into the store stores the function it wraps: `store.a = store.a` is no change, and `store.b = store.a` stores `a`'s function. A method read from one store and written into another, or into a list, stays bound to the first store.
+
+Call methods on the live store. A method on a snapshot is the plain function: a shorthand method that writes `this` throws there.
+
+A property that is read-only and not configurable, for example after `Object.freeze(store)`, hands out its function as it is, unbound. Make a property read-only through the store, or freeze the object: a property made read-only on your own object behind the store, after the store has handed out its method, throws on the next read.
+
+A class that uses an arrow-function field and does not extend `ClassyStore` writes to the raw object from that field, and no subscriber hears it. Extend `ClassyStore`, or use a prototype method, as [above](#arrow-function-methods-need-classystore).
 
 ### Keep computed getters pure
 
-Compute getters from explicit store property reads. Changes to `Date.now()`, random values, or external variables do not invalidate a cached getter. In-place mutation of opaque values does not invalidate it either. If time affects a computed value, store a timestamp and update that field explicitly. In a snapshot getter, `Object.keys(this)` can return an empty array on the first read, and `key in this` can miss a field. The getter receiver tracks direct property reads. For dynamic keys, put the fields in a plain record and read that record explicitly:
+Compute getters from explicit store property reads. Changes to `Date.now()`, random values, or external variables do not invalidate a cached getter. In-place mutation of opaque values does not invalidate it either. If time affects a computed value, store a timestamp and update that field explicitly. A getter must not write to the store it reads: a write to its own object while it runs, such as `this.cache ??= …` or a call to a method that writes `this`, throws a `TypeError` with the code [`getter-write`](./ERRORS.md#getter-write). The getter's own memoization is the cache. A getter records only what it reads from its own object, so one that reads another store or a static field is not recomputed when that changes; hold the other store as a field and read it through `this`. A getter that asks `key in this` or lists the keys of `this` runs again when a key is added or deleted; an own-property check such as `Object.hasOwn(this, key)` is not tracked, so use `in`. For dynamic keys, put the fields in a plain record and read that record explicitly:
 
 ```ts
 class FormStore {
@@ -598,19 +666,41 @@ class FormStore {
 }
 ```
 
-### Initialize with mutable data
+### Frozen objects are values
 
-The live store wraps nested plain objects with proxies. If a frozen input contains an object-valued, non-writable and non-configurable property, JavaScript requires that property to return its original object. Even reading `store.profile.details` can then throw a `TypeError`. For plain, structured-cloneable input, make a mutable copy before creating the store:
+The store keeps a frozen object by reference and never wraps it in a proxy, the same way it treats a `Date`. You read through it as usual, a snapshot holds the very same object, and replacing the field notifies subscribers:
 
 ```ts
 const profile = Object.freeze({details: {name: 'Ada'}});
-const store = createClassyStore({profile: structuredClone(profile)});
-store.profile.details.name = 'Grace';
+const store = createClassyStore({profile});
+
+store.profile === profile; // true
+store.profile.details.name; // 'Ada'
+snapshot(store).profile === profile; // true
+
+store.profile = Object.freeze({details: {name: 'Grace'}}); // notifies
 ```
+
+This suits immutable data that arrives whole, such as the result of an immutable-update library or a response you freeze on arrival, and large read-only tables you want kept out of the proxy system: the store creates no proxies for them and a snapshot makes no copy.
+
+The store does not look inside a frozen object. `Object.freeze` is shallow, so `store.profile.details.name = 'Grace'` still changes the object, but nothing is notified. Replace the frozen object to publish a change. The same goes for a store placed inside a frozen object you assign: the outer store does not follow it, so subscribe to that store directly. To edit frozen input in place, give the store a mutable copy instead, for example `structuredClone(profile)` for plain data.
+
+Freezing an object through the store is different: it freezes that object's own properties, not the objects they hold. After `Object.freeze(store.profile)`, its fields can no longer be reassigned and writes to them throw, but an object the store already tracked under it stays part of the store: writing to it still notifies, and snapshots still freeze it.
+
+Two cases hand an object out as it is, with no proxy, so a write through it is not seen and a snapshot holds it unfrozen:
+
+- an object that was frozen before it reached the store, as above;
+- a property defined through the store as read-only (non-writable and non-configurable) with an object as its value.
+
+A frozen object passed to `createClassyStore()` gives a store whose reads return its own values and whose writes throw a `TypeError`. A store embedded in it by its proxy stays connected, so a frozen object can group stores.
+
+Undo, redo and rehydration put content back as ordinary data, so a value restored by `withHistory` or `persist` is reactive again and no longer frozen.
 
 ### Keep mutations inside the proxy
 
-Create the store once for its owner and use the returned proxy. Mutating the raw instance or using `Object.defineProperty` to change state bypasses assignment/deletion tracking. When stores share a child, edit it through a store proxy to notify its owners. Circular references in traversed state are rejected by `snapshot()`.
+Create the store once for its owner and use the returned proxy. Mutating the raw instance bypasses assignment/deletion tracking. `Object.defineProperty` on the store is a write like an assignment: it notifies when the value, the getter, the kind of property or its enumerability changes, and `Object.freeze(store)` stays silent. When stores share a child, edit it through a store proxy to notify its owners.
+
+A store may refer to itself: a `parent` field that holds the store, two objects that hold each other, or two stores that do. `snapshot()` keeps the cycle, so `snap.parent` is the snapshot it was read from. The cost is structural sharing: everything on a cycle gets a new snapshot on every write to any part of it, so with parent pointers on every row, a write to one row gives every row a new snapshot and a selector that returns a row sees a change. To keep sharing, hold the parent's id instead, or hold the parent in an object the store does not proxy, such as a class instance. `JSON.stringify` of a snapshot with a cycle throws, as for any object with a cycle, and `persist` reports it through `onError`; leave the field out with `properties`.
 
 ### Don't destructure the store outside `useClassyStore`
 
@@ -626,13 +716,57 @@ counterStore.count;
 
 ### Non-proxyable types
 
-Nested native `Date`, `RegExp`, `Map`, and `Set` values, and arbitrary nested class instances, remain opaque. Replacing the field notifies subscribers; mutating the existing object does not. For observable collection operations, use `reactiveMap()` and `reactiveSet()`. For dates, a timestamp field works well. The root class passed to `createClassyStore()` is proxied; this does not make every class instance nested inside it reactive.
+Nested native `Date`, `RegExp`, `Map`, and `Set` values, arbitrary nested class instances, and [frozen objects](#frozen-objects-are-values) remain opaque. Replacing the field notifies subscribers; mutating the existing object does not. For observable collection operations, use `reactiveMap()` and `reactiveSet()`. For dates, a timestamp field works well. The root class passed to `createClassyStore()` is proxied; this does not make every class instance nested inside it reactive. An instance of a class that extends `ClassyStore` is a store already, and is reactive wherever it is placed.
+
+### Reactive nested classes
+
+A class of your own can opt into the same deep reactivity as plain objects by declaring `static [PROXYABLE] = true`. Its instances are then proxied wherever they appear in a store, their getters are memoized, and their snapshots are instances of the class:
+
+```ts
+import {createClassyStore, PROXYABLE} from '@codebelt/classy-store';
+
+class Todo {
+  static [PROXYABLE] = true;
+  done = false;
+
+  constructor(public title: string) {}
+
+  toggle() {
+    this.done = !this.done; // notifies the store that holds this todo
+  }
+}
+
+const todoStore = createClassyStore({todos: [new Todo('Write docs')]});
+todoStore.todos[0].toggle();
+```
+
+The limits of the root class apply to these classes too: use prototype methods rather than arrow-function fields, or extend `ClassyStore`, and ordinary fields rather than `#private` ones. `static [PROXYABLE] = false` keeps a class's instances opaque on purpose, which is also the default. JSON does not keep a prototype, so persist such instances with a [property transform](./PERSIST_TUTORIAL.md).
+
+### Snapshots stored in a store
+
+A snapshot is an immutable value. If you assign one into a store, for example a row taken from a rendered list, the store keeps that frozen object by reference; it does not become live state, and writing to it throws a `TypeError`:
+
+```ts
+const row = snapshot(todoStore).todos[0];
+todoStore.selected = row; // a frozen copy of the row as it was
+todoStore.selected.done = true; // TypeError: the snapshot is read-only
+```
+
+To keep a reference that follows later edits, store the live object or its id instead: `todoStore.selected = todoStore.todos[0]`. To start an independent editable copy, clone the snapshot first, for example with `structuredClone(row)` for plain data.
+
+### Snapshots carry data, getters stay on the class
+
+A snapshot lists the data fields its store lists, and no more. The getters of a class are not own keys of a snapshot: each snapshot is an instance of the class, created from one object per class that inherits from the class prototype and carries a memoized accessor for each getter. So `snap.total` reads the computed value, while `Object.keys(snapshot)`, object spread, `JSON.stringify(snapshot)` and `structuredClone(snapshot)` carry the data only, as they do for the live store. Name a computed value when you need it in a copy: `{...snap, total: snap.total}`. TypeScript does not catch this: `{...snap}.total` type-checks and is `undefined`, as it is for any class instance.
+
+A getter of an object literal, `{count: 1, get double() {…}}`, is an own key of the store, and stays an own accessor of the snapshot, listed where the store lists it, so a spread and `JSON.stringify` carry its value.
+
+`snapshot instanceof Class` and `snapshot.constructor` give the class; `Object.getPrototypeOf(snapshot)` is the derived object, not `Class.prototype`, for a class with a getter. Inside a snapshot getter, `this` has the store's keys and is an instance of the class.
 
 ### Set-then-revert and loop updates
 
-React checks subscriptions after each write. Setting a field and reverting it in one event can still schedule rendering, even though the final displayed value is unchanged. Neither selector mode nor auto-tracked mode promises to avoid this work.
+A write outside a store method notifies React by itself. Setting a field and reverting it with two such writes can still schedule rendering, even though the final displayed value is unchanged. Neither selector mode nor auto-tracked mode promises to avoid this work.
 
-Likewise, a loop with a thousand writes sends a thousand synchronous React notifications. React can batch their renders within an event handler, but selectors may still run on each mutation. Ordinary `subscribe()` callbacks receive one microtask notification for that loop. For large updates, calculate the final value first when intermediate writes serve no purpose.
+Likewise, a plain loop with a thousand direct writes sends a thousand synchronous notifications. Move the loop into a store method, or wrap it in `batch()`, to make it one transaction and one notification. Ordinary `subscribe()` callbacks receive one microtask notification either way.
 
 ### Auto-tracked references
 
@@ -672,6 +806,6 @@ const handle = persist(todoStore, {
 // Opt into cross-tab sync with syncTabs: true when using localStorage.
 ```
 
-The persist utility supports per-property transforms (for `Date`, `ReactiveMap`, etc.), debounced writes, schema versioning with migration, merge strategies, TTL expiration (`expireIn`), manual hydration timing, and cross-tab synchronization. `skipHydration` delays reads only; for SSR, access browser storage in an effect and prepare the initial store snapshot as described in the [SSR guide](./REACT_SSR.md).
+The persist utility supports per-property transforms (for `Date`, `ReactiveMap`, etc.), debounced writes, schema versioning with migration, merge strategies, TTL expiration (`expireIn`), manual hydration timing, and cross-tab synchronization. `skipHydration` delays the first read, and every save until it; for SSR, access browser storage in an effect and prepare the initial store snapshot as described in the [SSR guide](./REACT_SSR.md).
 
 For the full walkthrough, see the **[Persist Tutorial](./PERSIST_TUTORIAL.md)**.

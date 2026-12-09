@@ -151,21 +151,34 @@ function withHistory<T extends object>(
 
 1. **Init:** captures an initial snapshot as `history[0]` and sets `pointer = 0`.
 2. **Record:** on each `subscribe()` callback (when not paused), captures a new snapshot, truncates any redo entries after the current pointer, pushes the snapshot, and enforces the limit by shifting from the front.
-3. **Undo:** decrements the pointer, suppresses recording during restoration, and applies `history[pointer]` back to the store proxy (skipping getters and methods).
-4. **Redo:** increments the pointer and restores `history[pointer]` with the same recording suppression.
-5. **State restoration:** iterates the snapshot's own enumerable string keys. It skips keys that resolve to a getter or function on the live store, then assigns mutable copies of the remaining values through the proxy. Subscribers observe the resulting mutations.
+3. **Undo:** if the store holds an edit that no notification has recorded yet, records it first. Then decrements the pointer and applies `history[pointer]` back to the store proxy as one transaction (skipping getters and the methods of the prototype). The restore's own notification finds the store at the revision the entry describes and records nothing.
+4. **Redo:** increments the pointer and restores `history[pointer]` the same way.
+5. **State restoration:** makes the store's data fields match the entry, in one transaction, so a synchronous subscriber hears once. Keys that resolve to a getter or setter on the live store, and methods of the prototype, are skipped. A function held in a field is state: undo removes one that was added to a field and puts back one that was replaced or deleted, by reference, so a read through the store hands out the same method as before. The restore goes down into nested objects and arrays and writes only what differs: a field the entry does not have is deleted, and a branch whose current snapshot is the entry's own snapshot is left untouched, which keeps its identity and leaves selectors that read it quiet. Where the entry holds the snapshot of an object that is still live, that object is put back and restored in place, so a row a component holds, a nested store and every untouched row stay the objects they were. Each object is entered once, so a store that refers to itself is undone like any other. Anything else is assigned a mutable copy through the proxy.
 
 Undo and redo themselves do **not** create new history entries. Restoration does not change the explicit `isPaused` status set by `pause()` and `resume()`.
 
-Restoration assigns snapshot fields back as mutable copies; it does not delete
-top-level keys absent from the restored snapshot. Prefer a stable store shape,
-and keep dynamically keyed data inside a declared object field. Opaque snapshot
-leaves (for example native `Map`, `Set`, and `Date`) retain references, so use
-replacement updates or reactive collections when those values need undo support.
+An object that was frozen, sealed, made non-extensible or given a read-only key
+after the entry, and would refuse one of the restore's writes, is replaced by a
+copy without the lock, its child objects included. The store itself cannot be
+replaced: when it would refuse, `undo()` and `redo()` throw a `TypeError` with
+the code [`restore-locked`](./ERRORS.md#restore-locked) before anything is
+written, and the history does not move.
 
-Wait for the batched notification before programmatically undoing a new edit.
-After undo/redo, allow the restoration microtask to finish before making another
-edit that must be recorded. Separate user events naturally provide that boundary.
+A history records one store, but the restore follows the object, not the place
+it was recorded in. An object two stores share is undone in both, and the other
+store's subscribers are told once. An object that moved from this store to
+another is put back here and is then held by both; a move between two stores is
+undone by a history on a store that holds both.
+
+Opaque snapshot leaves (for example native `Map`, `Set`, and `Date`) retain
+references, so use replacement updates or reactive collections when those values
+need undo support.
+
+Recording is batched, but you do not need to wait for it: calling `undo()` in the
+same tick as an edit records that edit first and then steps back over it, and
+`redo()` returns to it. While history is paused, edits are not recorded this way
+either. An edit made right after `undo()` or `redo()`, in the same tick, is
+recorded like any other and clears the redo entries.
 
 ## Use Cases
 
@@ -269,6 +282,21 @@ function pasteBlock(data: Record<string, string>) {
 
 `pause()` skips history recording for notifications delivered while paused. `resume()` enables recording again; it does not capture an entry itself or group asynchronous edits into a transaction. `useHistoryStatus(history).isPaused` exposes this recording state. Undo/redo restoration preserves an explicit pause.
 
+Pausing keeps edits from becoming entries, not out of the history's snapshots. An undo restores a recorded entry, so it reverts every edit made after that entry, paused ones included: an edit made while paused is undone with the next recorded edit. `undo()` while paused discards the paused edits for good, and `redo()` returns to the last recorded entry, which never had them.
+
+To keep part of a store out of undo for good, such as UI state or data loaded from a server, give the history only the part that should be undone. `withHistory()` takes a nested object of a store as well as the store itself:
+
+```ts
+class EditorStore {
+  doc = {title: '', body: ''};
+  ui = {sidebarOpen: true};
+}
+
+const editorStore = createClassyStore(new EditorStore());
+// Records and restores `doc` only; `ui` is never undone.
+const history = withHistory(editorStore.doc);
+```
+
 ### Canvas with limited history
 
 For memory-sensitive applications, set a lower limit:
@@ -343,14 +371,14 @@ import {devtools, withHistory} from '@codebelt/classy-store/utils';
 
 const store = createClassyStore(new MyStore());
 
-const disconnect = devtools(store, {name: 'MyStore'});
+const connection = devtools(store, {name: 'MyStore'});
 const history = withHistory(store);
 
-// DevTools receives batched updates, including undo/redo restores.
+// DevTools receives an entry for each change, including undo/redo restores.
 // A DevTools jump mutates the same store and can create a history entry.
 
 // When the owner is torn down:
-disconnect();
+connection.dispose();
 history.dispose();
 ```
 

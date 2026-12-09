@@ -60,8 +60,10 @@ describe('Snapshot callable types', () => {
     });
     const initial = snapshot(store);
 
-    expectTypeOf(initial.values.get).toEqualTypeOf<typeof store.values.get>();
-    expectTypeOf(initial.tags.has).toEqualTypeOf<typeof store.tags.has>();
+    expectTypeOf(initial.values.get).toEqualTypeOf<
+      (key: string) => {readonly label: string} | undefined
+    >();
+    expectTypeOf(initial.tags.has).toEqualTypeOf<(value: string) => boolean>();
     expect(initial.values.get('first')).toEqual({label: 'initial'});
     expect(initial.tags.has('first')).toBe(true);
 

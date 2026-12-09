@@ -1,120 +1,317 @@
-import {snapshot, subscribe} from '../../storeRuntime';
-import {findGetterDescriptor} from '../internal/internal';
+import {batch, setMethodHook, snapshot, subscribe} from '../../storeRuntime';
+import {restoreState} from '../cloneSnapshot/cloneSnapshot';
 
 // ── Redux DevTools types (minimal subset) ────────────────────────────────────
 
 type DevToolsMessage = {
   type: string;
-  payload?: {type?: string};
+  payload?: {
+    type?: string;
+    actionId?: number;
+    nextLiftedState?: {
+      nextActionId?: number;
+      computedStates?: {state?: unknown}[];
+    };
+  };
   state?: string;
 };
 
 type DevToolsConnection = {
   init: (state: unknown) => void;
-  send: (action: string | {type: string}, state: unknown) => void;
+  send: (action: {type: string} | null, state: unknown) => void;
   subscribe: (listener: (message: DevToolsMessage) => void) => () => void;
 };
 
 type DevToolsExtension = {
-  connect: (options?: {name?: string}) => DevToolsConnection;
+  connect: (options: Omit<DevtoolsOptions, 'enabled'>) => DevToolsConnection;
 };
 
-declare global {
-  interface Window {
-    __REDUX_DEVTOOLS_EXTENSION__?: DevToolsExtension;
-  }
-}
+// Read the extension through a local type. Declaring it on the global `Window`
+// would reach every consumer's program and can clash with their own typings.
+type DevToolsHost = {__REDUX_DEVTOOLS_EXTENSION__?: DevToolsExtension};
+
+// The one global of Node read here, typed locally for the same reason: a
+// program without Node's types compiles this file too.
+declare const process: {env: {NODE_ENV?: string}};
 
 // ── Options ──────────────────────────────────────────────────────────────────
 
 export type DevtoolsOptions = {
   /** Display name in the DevTools panel. Defaults to `'ClassyStore'`. */
   name?: string;
-  /** Set to `false` to disable the integration (returns a noop). Defaults to `true`. */
+  /**
+   * Set to `false` to disable the integration (returns an inert handle), or
+   * `true` to enable it in any build. Defaults to on only where
+   * `process.env.NODE_ENV` can be read, or a bundler replaced it, and is not
+   * `'production'`.
+   */
   enabled?: boolean;
+  /** How many entries the extension keeps. Its own default is 50. */
+  maxAge?: number;
+  /** Passed to the extension's `connect()` as it is. */
+  trace?: boolean;
+  /** Passed to the extension's `connect()` as it is. */
+  traceLimit?: number;
+  /** Passed to the extension's `connect()` as it is. */
+  actionsDenylist?: string | string[];
+  /** Passed to the extension's `connect()` as it is. */
+  actionsAllowlist?: string | string[];
+};
+
+export type DevtoolsHandle = {
+  /** Disconnect from DevTools and stop observing the store. Safe to call repeatedly. */
+  dispose: () => void;
 };
 
 // ── Implementation ───────────────────────────────────────────────────────────
 
+/** Open connections, in this copy of the module. */
+let connections = 0;
+/** The key of the outermost store method running now, while connected. */
+let currentAction: string | undefined;
+
+/**
+ * The core's method hook (decision 27): it runs every store method call while
+ * at least one connection is open, and names the entry after the key the
+ * outermost method was first read under.
+ */
+function named(
+  method: (...args: unknown[]) => unknown,
+  receiver: object,
+  args: unknown[],
+  key: string | symbol,
+): unknown {
+  const outer = currentAction;
+  currentAction ??= String(key);
+  try {
+    return batch(() => Reflect.apply(method, receiver, args));
+  } finally {
+    currentAction = outer;
+  }
+}
+
 /**
  * Connect a store proxy to Redux DevTools for state inspection and time-travel debugging.
  *
- * Uses `subscribe()` + `snapshot()` to send state on each change.
- * Listens for `DISPATCH` messages (`JUMP_TO_STATE`, `JUMP_TO_ACTION`) and applies
- * the received state back to the store proxy, skipping getters and methods.
+ * Each outermost store method sends one entry, named after the key the method
+ * was first read under, when it returns. Direct writes made in one task send
+ * one `STORE_UPDATE` entry, from a microtask.
+ * A jump, `RESET`, `ROLLBACK` and `IMPORT_STATE` restore the store's data
+ * fields in one transaction, through the restore `withHistory` uses; a jump to
+ * an entry this session sent restores the snapshot it sent. While the
+ * panel's pause button is pressed, no entry is sent.
  *
  * @param proxyStore - A reactive proxy created by `createClassyStore()`.
  * @param options - Optional configuration.
- * @returns A dispose function that disconnects from DevTools and unsubscribes.
+ * @returns A handle whose `dispose()` disconnects from DevTools and unsubscribes.
  */
 export function devtools<T extends object>(
   proxyStore: T,
   options?: DevtoolsOptions,
-): () => void {
-  const {name = 'ClassyStore', enabled = true} = options ?? {};
-
-  // Guard: no extension or disabled
-  if (
-    !enabled ||
-    typeof window === 'undefined' ||
-    !window.__REDUX_DEVTOOLS_EXTENSION__
-  ) {
-    return () => {};
+): DevtoolsHandle {
+  const {name = 'ClassyStore', enabled, ...extensionOptions} = options ?? {};
+  let on = enabled;
+  if (on === undefined) {
+    // On by default only where `NODE_ENV` can be read, or a bundler replaced
+    // it, and is not `production`: the inline read inside `try` of decision
+    // 36. Where there is no `process` and nothing replaced the read, nothing
+    // says it is development: off.
+    try {
+      if (process.env.NODE_ENV !== 'production') {
+        on = true;
+      }
+    } catch {
+      // No `process`, and nothing replaced the read: production.
+    }
   }
 
-  const extension = window.__REDUX_DEVTOOLS_EXTENSION__;
-  const connection = extension.connect({name});
+  const extension =
+    on && typeof window !== 'undefined'
+      ? (window as unknown as DevToolsHost).__REDUX_DEVTOOLS_EXTENSION__
+      : undefined;
+  // Guard: no extension or disabled
+  if (!extension) return {dispose() {}};
 
-  // Send initial state
-  connection.init(snapshot(proxyStore));
+  const connection = extension.connect({name, ...extensionOptions});
+  if (!connections++) setMethodHook(named);
 
-  // Track whether we're currently applying time-travel state to avoid
-  // re-sending the state we just applied.
-  let isTimeTraveling = false;
+  const maxAge = extensionOptions.maxAge ?? 50;
+  // A deny or an allow list makes the extension drop entries, and its ids then
+  // part from the ones counted here: every jump is restored from its JSON.
+  const exact =
+    !extensionOptions.actionsDenylist && !extensionOptions.actionsAllowlist;
+  // The snapshots sent, by the id the extension gives each entry, so that a
+  // jump to one restores it exactly: a `Date` stays a `Date`.
+  const sent = new Map<number, object>();
+  let nextId = 0;
+  const initial = snapshot(proxyStore);
 
-  // Subscribe to store mutations → send to DevTools
-  const unsubscribeFromStore = subscribe(proxyStore, () => {
-    if (isTimeTraveling) return;
-    connection.send({type: 'STORE_UPDATE'}, snapshot(proxyStore));
-  });
+  // A snapshot carries class getters on its prototype, so the extension's
+  // serialiser does not see them (decision 43). The panel gets the values of
+  // the root's class getters beside its fields, listed once here; a getter
+  // that throws shows its error and the entry is still sent. Nested objects,
+  // and a root without class getters, go as they are.
+  const getters: string[] = [];
+  for (
+    let proto = Object.getPrototypeOf(proxyStore);
+    proto && proto !== Object.prototype;
+    proto = Object.getPrototypeOf(proto)
+  ) {
+    const descriptors = Object.getOwnPropertyDescriptors(proto);
+    for (const key of Object.getOwnPropertyNames(descriptors)) {
+      if (descriptors[key].get) getters.push(key);
+    }
+  }
 
-  // Listen for DevTools dispatches (time-travel)
+  /** What the panel is sent for a snapshot. */
+  function shown(state: object): object {
+    if (!getters.length) return state;
+    const copy: Record<string, unknown> = {...state};
+    for (const key of getters) {
+      try {
+        copy[key] = (state as Record<string, unknown>)[key];
+      } catch (error) {
+        copy[key] = String(error);
+      }
+    }
+    return copy;
+  }
+
+  /** Keep a sent snapshot under the next id, and drop one past `maxAge`. */
+  function keep(state: object): object {
+    sent.set(nextId, state);
+    sent.delete(nextId - maxAge);
+    nextId++;
+    return state;
+  }
+
+  /** Start the panel again from the current state, as entry 0. */
+  function init(): void {
+    sent.clear();
+    nextId = 0;
+    connection.init(shown(keep(snapshot(proxyStore))));
+  }
+
+  // The panel's pause button: while it is paused, no entry is sent.
+  let paused = false;
+
+  function send(type: string): void {
+    if (paused) return;
+    connection.send({type}, shown(keep(snapshot(proxyStore))));
+  }
+
+  init();
+
+  // Set while a restore runs, so that it is not sent back as an entry.
+  let applying = false;
+  let disposed = false;
+  // A direct write is waiting for this task's `STORE_UPDATE` entry.
+  let directWrites = false;
+
+  const unsubscribeFromStore = subscribe(
+    proxyStore,
+    () => {
+      if (applying) return;
+      if (currentAction !== undefined) {
+        // A direct write still waiting in this task is part of this entry.
+        directWrites = false;
+        send(currentAction);
+        return;
+      }
+      // Direct writes outside a method: one entry per task, so a loop of
+      // writes takes one snapshot and not one per write.
+      if (directWrites) return;
+      directWrites = true;
+      queueMicrotask(() => {
+        if (!directWrites || disposed) return;
+        directWrites = false;
+        send('STORE_UPDATE');
+      });
+    },
+    {sync: true},
+  );
+
+  /**
+   * Restore a state through the restore `withHistory` uses, in one
+   * transaction. A state that is not an object changes nothing; a restore
+   * that throws is logged, and the extension shows the entry it jumped to
+   * until the next one arrives.
+   */
+  function restore(state: unknown, fromOutside: boolean): void {
+    if (typeof state !== 'object' || state === null || Array.isArray(state))
+      return;
+    applying = true;
+    try {
+      restoreState(proxyStore, state, fromOutside);
+    } catch (error) {
+      console.error(error);
+    } finally {
+      applying = false;
+    }
+  }
+
+  /**
+   * The JSON the extension sent. An own `__proto__` key it holds is dropped
+   * by the restore, at every depth, as for any state from outside.
+   */
+  function parse(text: string | undefined): unknown {
+    try {
+      return JSON.parse(text as string);
+    } catch {
+      // A malformed state changes nothing.
+      return undefined;
+    }
+  }
+
+  // Listen for DevTools dispatches (time travel and the panel's buttons)
   const devToolsUnsub = connection.subscribe((message: DevToolsMessage) => {
-    if (message.type === 'DISPATCH' && message.state) {
-      const payloadType = message.payload?.type;
-      if (payloadType === 'JUMP_TO_STATE' || payloadType === 'JUMP_TO_ACTION') {
-        try {
-          const newState = JSON.parse(message.state) as Record<string, unknown>;
-          isTimeTraveling = true;
-
-          // Apply state back to the proxy, skipping getters and methods
-          for (const key of Object.keys(newState)) {
-            // Skip getters
-            if (findGetterDescriptor(proxyStore, key)?.get) continue;
-            // Skip methods
-            if (
-              typeof (proxyStore as Record<string, unknown>)[key] === 'function'
-            ) {
-              continue;
-            }
-            (proxyStore as Record<string, unknown>)[key] = newState[key];
-          }
-        } catch {
-          // JSON.parse or property assignment failed — ignore.
-        } finally {
-          // Reset after microtask so the batched subscription callback
-          // (which fires via queueMicrotask) still sees the flag as true.
-          queueMicrotask(() => {
-            isTimeTraveling = false;
-          });
-        }
+    if (message.type !== 'DISPATCH') return;
+    const payload = message.payload ?? {};
+    switch (payload.type) {
+      case 'JUMP_TO_STATE':
+      case 'JUMP_TO_ACTION': {
+        const kept = exact ? sent.get(payload.actionId as number) : undefined;
+        if (kept) restore(kept, false);
+        else restore(parse(message.state), true);
+        return;
+      }
+      case 'RESET':
+        restore(initial, false);
+        init();
+        return;
+      case 'COMMIT':
+        init();
+        return;
+      case 'PAUSE_RECORDING':
+        // Each press toggles; jumps and the other buttons still work.
+        paused = !paused;
+        return;
+      case 'ROLLBACK':
+        restore(parse(message.state), true);
+        init();
+        return;
+      case 'IMPORT_STATE': {
+        const lifted = payload.nextLiftedState;
+        const states = lifted?.computedStates ?? [];
+        restore(states[states.length - 1]?.state, true);
+        // The snapshots kept so far are not the imported entries. Ids go on
+        // from the import's next id; without one, NaN matches no id the
+        // extension sends, and each snapshot kept under it is dropped at once.
+        sent.clear();
+        nextId = Number(lifted?.nextActionId);
+        connection.send(null, lifted);
+        return;
       }
     }
   });
 
-  // Return dispose function
-  return () => {
-    unsubscribeFromStore();
-    devToolsUnsub();
+  return {
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      if (!--connections) setMethodHook(undefined);
+      unsubscribeFromStore();
+      devToolsUnsub();
+    },
   };
 }

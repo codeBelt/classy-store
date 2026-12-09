@@ -1,7 +1,18 @@
-import {describe, expect, test} from 'bun:test';
-import {createClassyStore, subscribe} from '../core/core';
+import {describe, expect, mock, spyOn, test} from 'bun:test';
+import {createProxy} from 'proxy-compare';
+import {act, createElement} from 'react';
+import {createRoot} from 'react-dom/client';
+import {batch, createClassyStore, subscribe} from '../core/core';
+import {useClassyStore} from '../frameworks/react/react';
+import {TrackedProxyCache} from '../frameworks/react/utils/trackedProxyCache/trackedProxyCache';
 import {snapshot} from '../snapshot/snapshot';
-import {reactiveMap, reactiveSet} from './collections';
+import {withHistory} from '../utils/history/history';
+import {
+  ReactiveMap,
+  ReactiveSet,
+  reactiveMap,
+  reactiveSet,
+} from './collections';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -470,5 +481,410 @@ describe('reactiveSet() — edge cases', () => {
 
     expect(keysResult).toEqual(['a', 'b', 'c']);
     expect(valuesResult).toEqual(['a', 'b', 'c']);
+  });
+});
+
+// ── Mutators on a frozen collection (decision 45) ─────────────────────────────
+
+describe('a mutator on a frozen collection', () => {
+  const coded = /^@codebelt\/classy-store \[frozen-collection\]/;
+  /** The whole message: the code, and the method as its fact. */
+  const codedFor = (method: string) =>
+    new RegExp(`^@codebelt/classy-store \\[frozen-collection\\]: ${method}$`);
+
+  function frozenPair() {
+    const store = createClassyStore({
+      todos: reactiveMap<string, {done: boolean}>([['first', {done: false}]]),
+      tags: reactiveSet<string>(['urgent']),
+    });
+    return {store, snap: snapshot(store)};
+  }
+
+  /** Call a mutator that the snapshot type leaves out, as plain JavaScript would. */
+  function call(target: object, method: string, ...args: unknown[]): unknown {
+    return (target as Record<string, (...rest: unknown[]) => unknown>)[method](
+      ...args,
+    );
+  }
+
+  test.each([
+    ['todos', 'set', ['second', {done: true}]],
+    ['todos', 'delete', ['first']],
+    ['todos', 'delete', ['missing']],
+    ['todos', 'clear', []],
+    ['tags', 'add', ['later']],
+    ['tags', 'add', ['urgent']],
+    ['tags', 'delete', ['urgent']],
+    ['tags', 'delete', ['missing']],
+    ['tags', 'clear', []],
+  ] as const)(
+    '%s.%s(%j) on a snapshot throws the coded TypeError and changes nothing',
+    (field, method, args) => {
+      const {store, snap} = frozenPair();
+      const collection = snap[field];
+      const before = [...collection];
+
+      expect(() => call(collection, method, ...args)).toThrow(TypeError);
+      expect(() => call(collection, method, ...args)).toThrow(codedFor(method));
+      expect([...collection]).toEqual(before);
+      expect(snapshot(store)).toBe(snap);
+    },
+  );
+
+  test.each([
+    ['todos', 'set', ['second', {done: true}]],
+    ['todos', 'delete', ['missing']],
+    ['todos', 'clear', []],
+    ['tags', 'add', ['urgent']],
+    ['tags', 'delete', ['urgent']],
+    ['tags', 'clear', []],
+  ] as const)(
+    '%s.%s(%j) through a tracking proxy of a snapshot throws the coded TypeError',
+    (field, method, args) => {
+      const {store, snap} = frozenPair();
+      const tracked = createProxy(snap, new WeakMap(), new TrackedProxyCache());
+
+      expect(() => call(tracked[field], method, ...args)).toThrow(
+        codedFor(method),
+      );
+      expect(snapshot(store)).toBe(snap);
+    },
+  );
+
+  test('throws whichever object of the prototype chain the mutator is read from', () => {
+    const {snap} = frozenPair();
+    const tags = Object.create(snap.tags) as ReactiveSet<string>;
+
+    expect(() =>
+      ReactiveMap.prototype.set.call(snap.todos as never, 'x', {done: true}),
+    ).toThrow(coded);
+    expect(() =>
+      ReactiveSet.prototype.add.call(snap.tags as never, 'x'),
+    ).toThrow(coded);
+    expect(() => Object.freeze(tags).add('x')).toThrow(coded);
+  });
+
+  test('add() on a set its owner froze and placed in a store throws, and nothing is written or heard', async () => {
+    const tags = Object.freeze(reactiveSet<string>(['urgent']));
+    const store = createClassyStore({tags});
+    const heard = mock(() => {});
+    subscribe(store, heard);
+    subscribe(store, heard, {sync: true});
+
+    expect(() => store.tags.add('later')).toThrow(TypeError);
+    expect(() => store.tags.add('later')).toThrow(coded);
+    expect(() => store.tags.delete('urgent')).toThrow(coded);
+    expect(() => store.tags.clear()).toThrow(coded);
+    await flush();
+
+    expect(tags._items).toEqual(['urgent']);
+    expect(store.tags.has('later')).toBe(false);
+    expect(heard).not.toHaveBeenCalled();
+  });
+
+  test('set() on a map its owner froze and placed in a store throws, and nothing is written', () => {
+    const todos = Object.freeze(reactiveMap<string, number>([['a', 1]]));
+    const store = createClassyStore({todos});
+
+    expect(() => store.todos.set('a', 2)).toThrow(coded);
+    expect(() => store.todos.set('b', 2)).toThrow(coded);
+    expect(() => store.todos.delete('a')).toThrow(coded);
+    expect(() => store.todos.clear()).toThrow(coded);
+    expect(todos._entries).toEqual([['a', 1]]);
+  });
+
+  test('a frozen collection outside a store throws the same error', () => {
+    expect(() => Object.freeze(reactiveSet<number>()).add(1)).toThrow(coded);
+    expect(() =>
+      Object.freeze(reactiveMap<string, number>()).set('a', 1),
+    ).toThrow(coded);
+  });
+
+  test('a collection whose instance is sealed or not extensible still takes writes', () => {
+    const sealed = Object.seal(reactiveSet<number>());
+    const closed = Object.preventExtensions(reactiveMap<string, number>());
+
+    sealed.add(1);
+    closed.set('a', 1);
+    expect([...sealed]).toEqual([1]);
+    expect(closed.get('a')).toBe(1);
+  });
+
+  test('every mutator still works on the live store, and the store hears it', async () => {
+    const {store} = frozenPair();
+    const heard = mock(() => {});
+    subscribe(store, heard);
+
+    store.todos.set('second', {done: true});
+    store.todos.delete('first');
+    store.tags.add('later');
+    store.tags.delete('urgent');
+    await flush();
+
+    expect([...store.todos.keys()]).toEqual(['second']);
+    expect([...store.tags]).toEqual(['later']);
+    expect(heard).toHaveBeenCalledTimes(1);
+
+    store.todos.clear();
+    store.tags.clear();
+    expect(store.todos.size).toBe(0);
+    expect(store.tags.size).toBe(0);
+  });
+});
+
+// ── Lookups on a snapshot (decision 42) ───────────────────────────────────────
+
+/** Renders the value of one key, read through the hook without a selector. */
+function MapValue(props: {
+  store: {map: ReactiveMap<object, {label: string}>};
+  entryKey: object;
+  onRender: () => void;
+}) {
+  const state = useClassyStore(props.store);
+  props.onRender();
+  return createElement('span', null, state.map.get(props.entryKey)?.label);
+}
+
+describe('a lookup on a snapshot of a collection', () => {
+  type Row = {id: number};
+  const rows = (count: number): Row[] =>
+    Array.from({length: count}, (_, id) => ({id}));
+
+  /** Entries written to a native `Map` during `run`: the index being built. */
+  function indexWrites(run: () => void): number {
+    const mapSet = Map.prototype.set;
+    let writes = 0;
+    const spy = spyOn(Map.prototype, 'set').mockImplementation(function (
+      this: Map<unknown, unknown>,
+      key: unknown,
+      value: unknown,
+    ) {
+      writes++;
+      return mapSet.call(this, key, value);
+    });
+    try {
+      run();
+    } finally {
+      spy.mockRestore();
+    }
+    return writes;
+  }
+
+  /** Identities looked up during `run`: a scan looks up each object it passes. */
+  function identityReads(run: () => void): number {
+    const weakGet = WeakMap.prototype.get;
+    let reads = 0;
+    const spy = spyOn(WeakMap.prototype, 'get').mockImplementation(function (
+      this: WeakMap<object, unknown>,
+      key: object,
+    ) {
+      reads++;
+      return weakGet.call(this, key);
+    });
+    try {
+      run();
+    } finally {
+      spy.mockRestore();
+    }
+    return reads;
+  }
+
+  test('scans on the first lookup, builds the index on the second, and reads it after', () => {
+    const members = rows(500);
+    const store = createClassyStore({
+      set: reactiveSet(members),
+      map: reactiveMap(members.map((row) => [row, row.id] as [Row, number])),
+    });
+    const snap = snapshot(store);
+    const last = members[499];
+
+    expect(indexWrites(() => expect(snap.set.has(last)).toBe(true))).toBe(0);
+    expect(indexWrites(() => expect(snap.set.has(last)).toBe(true))).toBe(500);
+    expect(indexWrites(() => expect(snap.set.has({id: 1})).toBe(false))).toBe(
+      0,
+    );
+    expect(identityReads(() => expect(snap.set.has(last)).toBe(true))).toBe(
+      identityReads(() => expect(snap.set.has(members[0])).toBe(true)),
+    );
+
+    expect(indexWrites(() => expect(snap.map.get(last)).toBe(499))).toBe(0);
+    expect(indexWrites(() => expect(snap.map.get(last)).toBe(499))).toBe(500);
+    expect(indexWrites(() => expect(snap.map.has(members[7])).toBe(true))).toBe(
+      0,
+    );
+    expect(snap.map.get(snapshot(store).set._items[3] as Row)).toBe(3);
+  });
+
+  test('the index answers as the scan does, for every form of a member', () => {
+    const ada = {id: 1};
+    const store = createClassyStore({
+      rows: [ada],
+      set: reactiveSet<unknown>([1, 'one', Number.NaN, -0]),
+      map: reactiveMap<unknown, string>([
+        [ada, 'ada'],
+        [2, 'two'],
+      ]),
+    });
+    store.set.add(store.rows[0]);
+    const snap = snapshot(store);
+    const ask = () => [
+      snap.set.has(1),
+      snap.set.has('one'),
+      snap.set.has(Number.NaN),
+      snap.set.has(0),
+      snap.set.has(-0),
+      snap.set.has(ada),
+      snap.set.has(store.rows[0]),
+      snap.set.has(snap.rows[0]),
+      snap.set.has('1'),
+      snap.set.has({id: 1}),
+      snap.map.get(ada),
+      snap.map.get(store.rows[0]),
+      snap.map.get(snap.rows[0]),
+      snap.map.get(2),
+      snap.map.get('2'),
+    ];
+    const expected = [
+      ...[true, true, true, true, true, true, true, true, false, false],
+      ...['ada', 'ada', 'ada', 'two', undefined],
+    ];
+
+    for (let round = 0; round < 3; round++) {
+      expect(ask()).toEqual(expected);
+    }
+  });
+
+  test('a key written twice to the backing array answers with its first entry, as live', () => {
+    const key = {id: 1};
+    const store = createClassyStore({map: reactiveMap<object, string>()});
+    store.map.set(key, 'first');
+    // Unspecified (decision 45): the index follows the scan.
+    store.map._entries.push([key, 'second']);
+    const snap = snapshot(store);
+
+    for (let round = 0; round < 3; round++) {
+      expect(snap.map.get(key)).toBe('first');
+    }
+    expect(store.map.get(key)).toBe('first');
+  });
+
+  test('an unchanged collection in a newer snapshot keeps its index', () => {
+    const members = rows(200);
+    const store = createClassyStore({count: 0, set: reactiveSet(members)});
+    const first = snapshot(store);
+    first.set.has(members[199]);
+    expect(indexWrites(() => first.set.has(members[199]))).toBe(200);
+
+    store.count++;
+    const second = snapshot(store);
+
+    expect(second).not.toBe(first);
+    expect(second.set).toBe(first.set);
+    expect(
+      indexWrites(() => expect(second.set.has(members[5])).toBe(true)),
+    ).toBe(0);
+
+    store.set.delete(members[5]);
+    const third = snapshot(store);
+    expect(third.set).not.toBe(first.set);
+    for (let round = 0; round < 3; round++) {
+      expect(third.set.has(members[5])).toBe(false);
+      expect(third.set.has(members[6])).toBe(true);
+      expect(first.set.has(members[5])).toBe(true);
+    }
+  });
+
+  test('a collection outside any store and a live one keep no index', () => {
+    const members = rows(50);
+    const loose = reactiveSet(members);
+    const store = createClassyStore({set: reactiveSet(members)});
+
+    const writes = indexWrites(() => {
+      for (let round = 0; round < 3; round++) {
+        expect(loose.has(members[49])).toBe(true);
+        expect(store.set.has(members[49])).toBe(true);
+      }
+    });
+
+    expect(writes).toBe(0);
+    store.set.delete(members[49]);
+    expect(store.set.has(members[49])).toBe(false);
+  });
+
+  test('undo and redo through withHistory answer lookups on the new snapshots', () => {
+    const store = createClassyStore({
+      tags: reactiveSet<string>(['a']),
+      notes: reactiveMap<string, number>([['a', 1]]),
+    });
+    const history = withHistory(store);
+    const lookups = () => {
+      const snap = snapshot(store);
+      return [snap.tags.has('a'), snap.tags.has('b'), snap.notes.get('b')];
+    };
+    expect(lookups()).toEqual(lookups());
+
+    store.tags.add('b');
+    store.notes.set('b', 2);
+    expect(lookups()).toEqual([true, true, 2]);
+    expect(lookups()).toEqual([true, true, 2]);
+
+    history.undo();
+    history.undo();
+    expect(lookups()).toEqual([true, false, undefined]);
+    expect(lookups()).toEqual([true, false, undefined]);
+    expect(lookups()).toEqual([true, false, undefined]);
+
+    history.redo();
+    history.redo();
+    expect(lookups()).toEqual([true, true, 2]);
+    expect(lookups()).toEqual([true, true, 2]);
+    history.dispose();
+  });
+
+  test('a tracked read in a component still records the entries it compared', async () => {
+    const a = {id: 'a'};
+    const b = {id: 'b'};
+    const c = {id: 'c'};
+    const shared = {label: 'shared'};
+    const store = createClassyStore({
+      map: reactiveMap<object, {label: string}>([
+        [a, shared],
+        [c, {label: 'c'}],
+      ]),
+    });
+    // The snapshot the component reads has its index already.
+    snapshot(store).map.get(c);
+    snapshot(store).map.get(c);
+    let renders = 0;
+    const onRender = () => {
+      renders++;
+    };
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    await act(async () =>
+      root.render(createElement(MapValue, {store, entryKey: a, onRender})),
+    );
+    expect(host.textContent).toBe('shared');
+    expect(renders).toBe(1);
+
+    // The lookup compared the first entry only: a change to the second is
+    // not one the component read.
+    await act(async () => {
+      store.map.set(c, {label: 'c2'});
+    });
+    expect(renders).toBe(1);
+
+    // Same length, same value object, another key in the first entry: only
+    // the compared key tells the component that `a` is gone.
+    await act(async () => {
+      batch(() => {
+        store.map.clear();
+        store.map.set(b, shared);
+        store.map.set(c, {label: 'c3'});
+      });
+    });
+    expect(host.textContent).toBe('');
+    expect(renders).toBe(2);
+    await act(async () => root.unmount());
   });
 });

@@ -1,6 +1,21 @@
-import {getVersion, snapshot, subscribe} from '../../storeRuntime';
-import {cloneSnapshotValue} from '../cloneSnapshot/cloneSnapshot';
-import {findGetterDescriptor} from '../internal/internal';
+import {
+  batch,
+  codedMessage,
+  getVersion,
+  snapshot,
+  subscribe,
+} from '../../storeRuntime';
+import {
+  cloneSnapshotValue,
+  put,
+  restoreInPlace,
+  undoWrites,
+} from '../cloneSnapshot/cloneSnapshot';
+import {
+  findGetterDescriptor,
+  findPropertyDescriptor,
+  isPlainObject,
+} from '../internal/internal';
 import {createUtilityStatus} from '../utilityStatus/utilityStatus';
 
 import type {
@@ -22,17 +37,9 @@ type PersistEnvelope = {
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-/** Check if a value is a PropertyTransform descriptor (has `key` + `serialize`). */
-function isTransform<T extends object>(
-  entry: keyof T | PropertyTransform<T>,
-): entry is PropertyTransform<T> {
-  return (
-    typeof entry === 'object' &&
-    entry !== null &&
-    'key' in entry &&
-    'serialize' in entry
-  );
-}
+/** The error for an option `persist()` refuses: `facts` names it. */
+const optionError = (facts: string) =>
+  new TypeError(codedMessage('persist-option', facts));
 
 /**
  * Build the normalized list of property keys and their optional transforms.
@@ -45,10 +52,27 @@ function resolveProperties<T extends object>(
 ): Array<{key: string; transform?: PropertyTransform<T>}> {
   if (properties) {
     return properties.map((entry) => {
-      if (isTransform(entry)) {
-        return {key: entry.key as string, transform: entry};
-      }
-      return {key: entry as string};
+      const transform = typeof entry === 'object' ? entry : undefined;
+      const key = transform ? transform.key : entry;
+      // A transform needs both functions, and a key must name a data field.
+      if (
+        transform &&
+        (typeof transform.serialize !== 'function' ||
+          typeof transform.deserialize !== 'function')
+      )
+        throw optionError('properties');
+      if (typeof key !== 'string') throw optionError('properties');
+      const descriptor = findPropertyDescriptor(proxyStore, key);
+      if (
+        key === '__proto__' ||
+        key === 'constructor' ||
+        key === 'prototype' ||
+        descriptor?.get ||
+        descriptor?.set ||
+        typeof (proxyStore as Record<string, unknown>)[key] === 'function'
+      )
+        throw optionError(key);
+      return {key, transform};
     });
   }
 
@@ -66,6 +90,10 @@ function resolveProperties<T extends object>(
   }
   return result;
 }
+
+/** A version, in the option and in a record, is a finite number of 0 or more. */
+const isVersion = (value: unknown) =>
+  Number.isFinite(value) && (value as number) >= 0;
 
 // ── Main implementation ──────────────────────────────────────────────────────
 
@@ -100,30 +128,67 @@ export function persist<T extends object>(
     onError,
   } = options;
 
-  /** Route a failure through `onError` (or swallow silently if not provided). */
+  // Checked once, before anything is read or written. A native async migrate
+  // is told by its tag, so a test runner's mock function is accepted.
+  if (!isVersion(version)) throw optionError('version');
+  if (
+    (migrate as {[Symbol.toStringTag]?: unknown} | undefined)?.[
+      Symbol.toStringTag
+    ] === 'AsyncFunction'
+  )
+    throw optionError('migrate');
+
+  /** Route a failure through `onError`, or to the console without one. */
   function reportError(error: unknown, operation: PersistOperation): void {
     if (disposed) return;
     lastError = Object.freeze({error, operation});
     status.update(readStatus());
-    if (onError) {
-      try {
-        onError(error, operation);
-      } catch {
-        // User callback failed — nothing more we can do.
-      }
+    try {
+      if (onError) onError(error, operation, handle);
+      else
+        console.error(
+          codedMessage('persist-failed', `${operation} "${name}"`),
+          error,
+        );
+    } catch (callbackError) {
+      console.error(callbackError);
     }
   }
 
   // ── Mutable state shared by handle closures ─────────────────────────────
 
   let disposed = false;
-  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  // With skipHydration, until the first rehydrate(): a storage event then
+  // changes nothing, so nothing is restored or saved before it (R3).
+  let waiting = skipHydration;
+  let debounceTimer: ReturnType<typeof setTimeout> | undefined;
   let hydratedFlag = false;
   let expiredFlag = false;
   let hydrationRequest = 0;
+  // Reads in flight, and whether a local edit asked to be saved meanwhile.
+  let reading = 0;
+  let saveAfterRead = false;
   let storageQueue: Promise<void> | undefined;
   let skipAutoSaveVersion: number | undefined;
   let clearedVersion: number | undefined;
+  // The report of a record this handle must not write over (newer, or not
+  // migrated, merged or deserialized), boxed so that any thrown value counts.
+  // While it is set, nothing is saved.
+  let blocked: [unknown] | null = null;
+  // Set by a read once the record holds data, so that a later throw blocks.
+  let keepRecord: boolean | undefined;
+  // Set by a read of a record of this version that has no expiresAt, when
+  // expireIn is finite: the read saves it again, so that it can expire.
+  let stamp: boolean | undefined;
+  // Whether a read has settled: before that, a save could replace a record
+  // nobody has looked at. A read that failed or was superseded does not count.
+  let hasRead = false;
+  // The state a read restores over. Until a read has settled it is the state
+  // at the start of the first read, or at persist() with skipHydration, so an
+  // edit made before then keeps its value.
+  let baseline: Record<string, unknown> | undefined = skipHydration
+    ? (snapshot(proxyStore) as Record<string, unknown>)
+    : undefined;
   let lastError: PersistStatus['lastError'] = null;
   const readStatus = (): PersistStatus => ({
     isHydrated: hydratedFlag,
@@ -139,7 +204,7 @@ export function persist<T extends object>(
   }
 
   function assertActive() {
-    if (disposed) throw new Error('Persistence handle has been disposed');
+    if (disposed) throw new Error(codedMessage('persist-disposed', name));
   }
 
   function succeeded() {
@@ -216,7 +281,6 @@ export function persist<T extends object>(
 
   /** Write the current state to storage. */
   async function writeToStorage(): Promise<void> {
-    assertActive();
     hydrationRequest++;
     let json: string;
     try {
@@ -228,28 +292,54 @@ export function persist<T extends object>(
     await enqueueStorageMutation(() => storage.setItem(name, json), 'write');
   }
 
-  /** Schedule a debounced write (or write immediately if debounce is 0). */
-  function scheduleWrite(): void {
-    if (disposed) return;
-    // A preceding subscriber can edit during a batch, scheduling a second
-    // notification for a revision this handle has already queued for saving.
-    const current = getVersion(proxyStore);
-    if (current === skipAutoSaveVersion || current === clearedVersion) return;
-    skipAutoSaveVersion = current;
-
-    if (debounceMs <= 0) {
-      // Background writes already report failures through status and onError.
-      void writeToStorage().catch(() => {});
+  /** Save in the background, unless a read has yet to deliver stored data. */
+  function autoSave(): void {
+    // Writing now would replace the stored record with defaults before the
+    // read can restore it. Save the merged state once a read settles.
+    if (reading || !hasRead) {
+      saveAfterRead = true;
       return;
     }
+    // The stored record is one this handle must not write over. The edit was
+    // reported when the record was read, and is not reported again.
+    if (blocked) return;
+    // Background writes already report failures through status and onError.
+    void writeToStorage().catch(() => {});
+  }
 
-    if (debounceTimer !== null) {
-      clearTimeout(debounceTimer);
+  /** Cancel the debounced save that has not run yet, if there is one. */
+  function cancelPendingSave(): void {
+    clearTimeout(debounceTimer);
+    debounceTimer = undefined;
+  }
+
+  /** Write a debounced save that is still waiting, as the page is hidden. */
+  function flushPendingSave(): void {
+    if (debounceTimer === undefined) return;
+    cancelPendingSave();
+    autoSave();
+  }
+
+  /** Write after the configured debounce (or immediately if it is 0). */
+  function queueAutoSave(): void {
+    if (debounceMs <= 0) {
+      autoSave();
+      return;
     }
+    cancelPendingSave();
     debounceTimer = setTimeout(() => {
-      debounceTimer = null;
-      void writeToStorage().catch(() => {});
+      debounceTimer = undefined;
+      autoSave();
     }, debounceMs);
+  }
+
+  /** Schedule a save for a store notification. */
+  function scheduleWrite(): void {
+    // A revision the restore wrote, or that was current at clear(), is not
+    // saved. A disposed handle is no longer subscribed.
+    const current = getVersion(proxyStore);
+    if (current === skipAutoSaveVersion || current === clearedVersion) return;
+    queueAutoSave();
   }
 
   // ── Restore logic ──────────────────────────────────────────────────────
@@ -257,36 +347,53 @@ export function persist<T extends object>(
   /**
    * Parse a raw JSON string from storage, apply migration and transforms,
    * and merge the result into the store proxy. Returns whether data expired.
+   *
+   * `baseline` is the state the stored data is restored over. A field that no
+   * longer matches it was edited locally in the meantime and keeps that edit.
    */
-  function applyPersistedState(raw: string): boolean {
+  function applyPersistedState(
+    raw: string,
+    baseline = snapshot(proxyStore) as Record<string, unknown>,
+  ): boolean {
+    keepRecord = false;
+    stamp = false;
     const envelope = JSON.parse(raw) as PersistEnvelope;
+    // A record that is not a record holds nothing a release could use.
+    const invalid = (): never => {
+      keepRecord = false;
+      throw new Error(codedMessage('persist-invalid', name));
+    };
+    if (!isPlainObject(envelope) || !isPlainObject(envelope.state)) invalid();
 
-    if (
-      !envelope ||
-      typeof envelope !== 'object' ||
-      envelope.state === null ||
-      typeof envelope.state !== 'object'
-    ) {
-      return false;
-    }
-
-    // Expiry check — skip hydration if data has expired.
-    if (
-      typeof envelope.expiresAt === 'number' &&
-      Date.now() >= envelope.expiresAt
-    ) {
+    // Expiry comes first, whatever the version. JSON stores an `expireIn` of
+    // Infinity as null; a record from before `expireIn` has none.
+    const {expiresAt} = envelope;
+    if (expiresAt != null && typeof expiresAt !== 'number') invalid();
+    if (typeof expiresAt === 'number' && Date.now() >= expiresAt) {
       expiredFlag = true;
       return true;
     }
 
-    const startVersion = getVersion(proxyStore);
-    const baseline = snapshot(proxyStore) as Record<string, unknown>;
     let {state} = envelope;
 
-    // Version migration.
-    if (migrate && envelope.version !== version) {
-      state = migrate(state, envelope.version);
-    }
+    // A record with no version counts as version 0.
+    const storedVersion =
+      envelope.version === undefined ? 0 : (envelope.version as unknown);
+    if (!isVersion(storedVersion)) invalid();
+    // From here on the record holds data: a failure keeps it, and blocks.
+    keepRecord = true;
+    // A newer build wrote it; this one cannot read it and must not replace it.
+    if ((storedVersion as number) > version)
+      throw new Error(codedMessage('persist-newer', name));
+    if ((storedVersion as number) < version) {
+      // A version raised with no migrate drops older records, in silence.
+      if (!migrate) return false;
+      state = plain(migrate(state, storedVersion as number));
+      // A migrated record is not written back: the first save writes it.
+    } else stamp = expiresAt == null && Number.isFinite(expireIn);
+
+    const startVersion = getVersion(proxyStore);
+    const current = snapshot(proxyStore) as Record<string, unknown>;
 
     // Per-property deserialize transforms.
     for (const key of Object.keys(state)) {
@@ -300,103 +407,157 @@ export function persist<T extends object>(
     // live identity, including edits made while other fields are restored.
     const merged =
       typeof merge === 'function'
-        ? merge(
-            state,
-            Object.fromEntries(propKeys.map((key) => [key, baseline[key]])),
+        ? plain(
+            merge(
+              state,
+              Object.fromEntries(propKeys.map((key) => [key, current[key]])),
+            ),
           )
         : state;
-    const pending = new Set(
-      propKeys.filter((key) => Object.hasOwn(merged, key)),
+    // A field edited since the baseline keeps its edit. Snapshot identity
+    // catches nested edits as well as top-level replacements, and edits made
+    // by `migrate`, a transform or `merge`.
+    const live = snapshot(proxyStore) as Record<string, unknown>;
+    const keys = propKeys.filter(
+      (key) =>
+        Object.hasOwn(merged, key) &&
+        Object.hasOwn(live, key) === Object.hasOwn(baseline, key) &&
+        Object.is(live[key], baseline[key]),
     );
-    const clones = new WeakMap<object, object>();
-    let expectedVersion = startVersion;
-
-    // A subscriber can edit or delete a different field before its turn.
-    // Snapshot identity catches nested edits as well as top-level replacements.
-    function discardEditedFields() {
-      const live = snapshot(proxyStore) as Record<string, unknown>;
-      for (const key of pending) {
-        if (
-          Object.hasOwn(live, key) !== Object.hasOwn(baseline, key) ||
-          !Object.is(live[key], baseline[key])
-        )
-          pending.delete(key);
-      }
-    }
-
+    // Every value is copied before any is written, without a nested
+    // `__proto__` key: a value too deep to copy leaves the store untouched.
+    let values: unknown[] = [];
     try {
-      if (getVersion(proxyStore) !== startVersion) discardEditedFields();
-      for (const key of pending) {
-        pending.delete(key);
-        const before = getVersion(proxyStore);
-        (proxyStore as Record<string, unknown>)[key] = cloneSnapshotValue(
-          merged[key],
-          clones,
-        );
-        const after = getVersion(proxyStore);
-        if (after === before) continue;
-        expectedVersion++;
-        // Applying another stored field after clear() is still part of this
-        // restore. A later subscriber/user edit has its own revision.
-        if (clearedVersion === before && after === before + 1)
-          clearedVersion = after;
-        // A direct data-field assignment adds one revision. Any additional
-        // revision came from user code and must survive the rest of this pass.
-        if (after > before + 1 && pending.size) discardEditedFields();
-      }
-    } finally {
-      skipAutoSaveVersion = expectedVersion;
+      const clones = new WeakMap<object, object>();
+      values = keys.map((key) => cloneSnapshotValue(merged[key], clones, true));
+    } catch {
+      invalid();
     }
+    const target = proxyStore as Record<string, unknown>;
+    const before = getVersion(proxyStore);
+    // What each write replaced, so that a restore that fails is taken back.
+    const log: unknown[] = [];
+    // One transaction: a synchronous subscriber hears the restore once.
+    batch(() => {
+      try {
+        // A plain object or array goes into the live container of the same
+        // kind, in place, as a state from outside (R6): the field ends with
+        // the data of the copy, and keeps its object, class, function fields
+        // and accessors. Anything else is written as the copy.
+        const clones = new WeakMap<object, object>();
+        keys.forEach((key, at) => {
+          put(
+            target,
+            key,
+            restoreInPlace(values[at], target[key], clones, true, log) ??
+              values[at],
+            log,
+          );
+        });
+        // A record the store holds and cannot snapshot would break every
+        // read and every save, so it is checked here, inside the restore.
+        snapshot(proxyStore);
+        // The restore's own writes are not saved again; an edit made by
+        // `migrate`, a transform or `merge` is.
+        skipAutoSaveVersion = getVersion(proxyStore) - before + startVersion;
+      } catch {
+        // No release can restore this record: every key gets back what it
+        // held, an object restored in place included.
+        undoWrites(log);
+        skipAutoSaveVersion = getVersion(proxyStore);
+        invalid();
+      }
+    });
     return false;
+  }
+
+  /**
+   * The result of `migrate` or `merge`, refused unless it is a plain object.
+   * A thenable gets a handler, so its rejection is not left unhandled.
+   */
+  function plain(value: Record<string, unknown>): Record<string, unknown> {
+    const thenable = typeof value?.then === 'function';
+    if (thenable)
+      (value as unknown as PromiseLike<unknown>).then(undefined, () => {});
+    if (thenable || !isPlainObject(value))
+      throw new Error(codedMessage('persist-not-plain', name));
+    return value;
   }
 
   /** Read from storage and apply to the store. */
   async function hydrateFromStorage(): Promise<void> {
     const request = ++hydrationRequest;
-    const storeVersion = getVersion(proxyStore);
-    const isCurrent = () =>
-      !disposed &&
-      request === hydrationRequest &&
-      storeVersion === getVersion(proxyStore);
-    let raw: string | null;
+    const isCurrent = () => !disposed && request === hydrationRequest;
+    reading++;
     try {
-      // A read requested after save()/clear() observes those operations' results.
-      if (storageQueue) await storageQueue;
-      if (!isCurrent()) return;
-      raw = await storage.getItem(name);
-    } catch (error) {
-      if (isCurrent()) fail(error, 'read');
-      return;
-    }
-    // Cleanup, a newer request, or a local edit can supersede an in-flight read.
-    // Obsolete data must not replace current state or clear newer stored data.
-    if (!isCurrent()) return;
-    if (raw !== null) {
-      // A debounced local write may be pending from a mutation issued before
-      // we got around to hydrating; the freshly-loaded state would be
-      // overwritten when that timer fires. Cancel it before applying.
-      if (debounceTimer !== null) {
-        clearTimeout(debounceTimer);
-        debounceTimer = null;
-      }
-      let expired: boolean;
+      let raw: string | null | PromiseLike<string | null>;
+      let restoreOver: Record<string, unknown>;
       try {
-        expired = applyPersistedState(raw);
+        // Stored fields are restored over the state at the start of this
+        // read, or of the first one until a read has settled. A field edited
+        // after that point keeps its newer local value; every other field is
+        // restored. A store that cannot be snapshotted here fails the read
+        // (R5).
+        if (hasRead || !baseline)
+          baseline = snapshot(proxyStore) as Record<string, unknown>;
+        restoreOver = baseline;
+        // A read requested after save()/clear() observes those operations' results.
+        if (storageQueue) await storageQueue;
+        if (!isCurrent()) return;
+        // Only a storage that returns a promise is awaited: a synchronous one
+        // is restored before persist() returns, so the first render has it.
+        raw = storage.getItem(name);
+        if (typeof (raw as PromiseLike<unknown> | null)?.then === 'function')
+          raw = await raw;
       } catch (error) {
-        fail(error, 'parse');
+        if (isCurrent()) fail(error, 'read');
+        return;
       }
-      if (expired && clearOnExpire) {
-        const removal = enqueueStorageMutation(
-          () => storage.removeItem(name),
-          'remove',
-        );
-        status.update(readStatus());
-        await removal;
+      // Cleanup or a newer request can supersede an in-flight read. Obsolete
+      // data must not replace current state or clear newer stored data.
+      if (!isCurrent()) return;
+      hasRead = true;
+      if (raw !== null) {
+        // A debounced local write may be pending from a mutation issued
+        // before the data arrived. Fold it into the save that follows the
+        // read, which queueAutoSave() arms again, cancelling this timer.
+        if (debounceTimer !== undefined) saveAfterRead = true;
+        let expired: boolean;
+        try {
+          expired = applyPersistedState(raw as string, restoreOver);
+        } catch (error) {
+          // Set before the report, so that a clear() in onError unblocks.
+          blocked = keepRecord ? [error] : null;
+          fail(error, 'parse');
+        }
+        blocked = null;
+        // The one write at load, through the ordinary save and its debounce.
+        if (stamp) saveAfterRead = true;
+        if (expired && clearOnExpire) {
+          const removal = enqueueStorageMutation(
+            () => storage.removeItem(name),
+            'remove',
+          );
+          status.update(readStatus());
+          await removal;
+        } else {
+          succeeded();
+        }
       } else {
+        blocked = null;
         succeeded();
       }
-    } else {
-      succeeded();
+    } finally {
+      // Settled whatever happened, a store that cannot be snapshotted included.
+      hydratedFlag = true;
+      resolveHydrated();
+      status.update(readStatus());
+      reading--;
+      // Local edits made during the read are saved together with what it restored.
+      if (!reading && saveAfterRead) {
+        saveAfterRead = false;
+        if (!disposed) queueAutoSave();
+      }
     }
   }
 
@@ -404,9 +565,22 @@ export function persist<T extends object>(
 
   /** Handler for `window.storage` events. */
   function onStorageEvent(event: StorageEvent): void {
-    if (disposed) return;
+    if (disposed || waiting) return;
     if (event.key !== name) return;
-    if (event.newValue === null) return; // cleared
+    // An event from another area is about another record, when the areas can
+    // be compared. An event without an area can only come from a script.
+    if (
+      event.storageArea &&
+      event.storageArea !== storage &&
+      typeof Storage !== 'undefined' &&
+      storage instanceof Storage
+    )
+      return;
+    // The record was removed: there is nothing left to write over.
+    if (event.newValue === null) {
+      blocked = null;
+      return;
+    }
     // Delivery is asynchronous: another tab or a local save may have already
     // replaced this event's value. Do not roll the UI back to an obsolete value.
     if (event.storageArea && event.storageArea.getItem(name) !== event.newValue)
@@ -414,14 +588,14 @@ export function persist<T extends object>(
     hydrationRequest++;
     // A pending local debounced write would otherwise overwrite the remote
     // state once its timer fires.
-    if (debounceTimer !== null) {
-      clearTimeout(debounceTimer);
-      debounceTimer = null;
-    }
+    cancelPendingSave();
     // Suppress writes triggered by mutations from this apply, otherwise
     // tabs ping-pong storage events forever.
+    hasRead = true;
     try {
-      if (applyPersistedState(event.newValue) && clearOnExpire) {
+      const expired = applyPersistedState(event.newValue);
+      blocked = null;
+      if (expired && clearOnExpire) {
         void enqueueStorageMutation(
           () => storage.removeItem(name),
           'remove',
@@ -431,6 +605,7 @@ export function persist<T extends object>(
         succeeded();
       }
     } catch (error) {
+      blocked = keepRecord ? [error] : null;
       reportError(error, 'parse');
     }
   }
@@ -440,32 +615,24 @@ export function persist<T extends object>(
   if (syncTabs) {
     globalThis.addEventListener('storage', onStorageEvent);
   }
+  // A page that is closing gets no later turn for a debounced save. React
+  // Native and servers have no such event.
+  if (debounceMs > 0)
+    globalThis.addEventListener?.('pagehide', flushPendingSave);
 
   // Subscribe to store mutations.
   const unsubscribeFromStore = subscribe(proxyStore, scheduleWrite);
-
-  // Kick off initial hydration (unless skipped).
-  if (!skipHydration) {
-    void hydrateFromStorage()
-      .catch(() => {})
-      .finally(() => {
-        hydratedFlag = true;
-        status.update(readStatus());
-        resolveHydrated();
-      });
-  }
 
   // ── Build handle ───────────────────────────────────────────────────────
 
   function dispose() {
     if (disposed) return;
     disposed = true;
-    if (debounceTimer !== null) {
-      clearTimeout(debounceTimer);
-      debounceTimer = null;
-    }
+    cancelPendingSave();
     unsubscribeFromStore();
     if (syncTabs) globalThis.removeEventListener('storage', onStorageEvent);
+    if (debounceMs > 0)
+      globalThis.removeEventListener?.('pagehide', flushPendingSave);
     status.dispose(readStatus());
   }
 
@@ -485,40 +652,44 @@ export function persist<T extends object>(
 
     async save() {
       assertActive();
+      // Nothing is written before a read, or over a record that must be kept.
+      if (!hasRead || blocked)
+        fail(
+          blocked
+            ? blocked[0]
+            : new Error(codedMessage('persist-unread', name)),
+          'write',
+        );
       // Cancel pending debounce and write immediately.
-      if (debounceTimer !== null) {
-        clearTimeout(debounceTimer);
-        debounceTimer = null;
-      }
+      saveAfterRead = false;
+      cancelPendingSave();
       await writeToStorage();
     },
 
     async clear() {
       assertActive();
       hydrationRequest++;
+      saveAfterRead = false;
       clearedVersion = getVersion(proxyStore);
-      if (debounceTimer !== null) {
-        clearTimeout(debounceTimer);
-        debounceTimer = null;
-      }
+      // Storage is empty from here on, so this handle may write again.
+      hasRead = true;
+      blocked = null;
+      cancelPendingSave();
       await enqueueStorageMutation(() => storage.removeItem(name), 'remove');
     },
 
     async rehydrate() {
       assertActive();
+      waiting = false;
       expiredFlag = false;
       status.update(readStatus());
-      try {
-        await hydrateFromStorage();
-      } finally {
-        if (!hydratedFlag) {
-          hydratedFlag = true;
-          resolveHydrated();
-        }
-        status.update(readStatus());
-      }
+      await hydrateFromStorage();
     },
   };
+
+  // Read once the handle exists, so a report made during a synchronous first
+  // read can already pass it on. Failures are reported through status and onError.
+  if (!skipHydration) void hydrateFromStorage().catch(() => {});
 
   return handle;
 }

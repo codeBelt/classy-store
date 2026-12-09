@@ -41,12 +41,14 @@ function DevtoolsCounter() {
 
   // #region connect
   useEffect(() => {
-    const dispose = devtools(devtoolsCounterStore, {
+    const connection = devtools(devtoolsCounterStore, {
       name: 'DemoCounter',
+      // This site is a production build, where the default is off.
+      enabled: true,
     });
-    setConnected(Boolean(window.__REDUX_DEVTOOLS_EXTENSION__));
+    setConnected('__REDUX_DEVTOOLS_EXTENSION__' in window);
     return () => {
-      dispose();
+      connection.dispose();
       setConnected(false);
     };
   }, []);

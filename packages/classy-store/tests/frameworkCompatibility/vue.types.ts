@@ -13,8 +13,13 @@ const store = createClassyStore(new Counter());
 const scope = effectScope();
 scope.run(() => {
   const state = useClassyStore(store);
-  const compatible: Ref<Snapshot<Counter>> = state;
+  const compatible: Readonly<Ref<Snapshot<Counter>>> = state;
   void compatible;
+  const writeRef = (value: Snapshot<Counter>) => {
+    // @ts-expect-error The ref is read-only.
+    state.value = value;
+  };
+  void writeRef;
   const doubled: number = computed(() => state.value.count * 2).value;
   void doubled;
   store.increment();

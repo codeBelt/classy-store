@@ -54,7 +54,11 @@ const handle = persist(todoStore, {
 });
 ```
 
-With initially empty storage, the first save of the defaults writes this envelope under `todo-store`. Attaching the handle alone only starts a read.
+With a synchronous storage such as `localStorage`, `persist()` restores the stored record before it returns, so the first render already shows the saved state. A storage that returns a promise is restored once its read settles; `await handle.hydrated` waits for it.
+
+Call `persist()` after the store is constructed, never inside a constructor. The field initialisers of a subclass run after the restore and overwrite it, and the next save writes them over the stored record.
+
+With initially empty storage, the first save of the defaults writes this envelope under `todo-store`. Attaching the handle alone only reads.
 
 ```json
 {
@@ -84,10 +88,32 @@ persist(todoStore, {
 
 Now `filter` resets to its class default (`'all'`) on every page load, while `todos` are restored from storage.
 
-Use writable, string-keyed data fields in an explicit list. JSON omits symbol keys.
+Use writable, string-keyed data fields in an explicit list. `persist()` checks
+the list when it is called, before it reads or writes anything, and throws a
+`TypeError` with the code `persist-option` for an entry that is not a string
+key, that names `__proto__`, `constructor` or `prototype`, a getter or setter,
+or a method, and for a transform without both `serialize` and `deserialize`.
+A getter and setter pair that writes a field is not listed: list the field it
+writes, its backing field, instead. `version` must be a finite number of 0 or
+more, and `migrate` must not be an `async` function; both are checked there
+too. JSON omits symbol keys.
 For numeric property names, declare and select the key as a string so its transform
 can be found again during hydration. Ordinary JSON omits object fields containing
 `undefined` or functions and rejects `BigInt` and cyclic structures.
+
+A field that holds an object or an array is restored into it, in place. The
+field ends with the stored data: a key the record lacks is deleted, and one it
+has is written or added. But the object stays the object the store held, of
+the same class, with its methods, the functions held in its fields, and its
+accessors. So a nested store, such as a `ClassyStore` subclass held in a
+field, keeps its methods after a reload, and code that holds it holds the
+restored store. The restore goes down the same way while the stored value and
+the store hold an object, or an array, at the same key or index, and unchanged
+rows keep their identity. Elsewhere the value is written as a copy: a row past
+the end of a list, a field the store holds as `null` or as another kind of
+value, and an object that is frozen or sealed and would refuse one of the
+writes. A value that a transform's `deserialize` returns and that is not a
+plain object or array, such as a `Date`, is written as it is.
 
 ### Why getters are excluded
 
@@ -105,14 +131,14 @@ const handle = persist(todoStore, {
   properties: ['todos'], // Omit for initial data fields; [] persists no properties
   storage: localStorage, // Required adapter with getItem/setItem/removeItem; no default
   debounce: 500, // Coalesce rapid mutations into one write, in ms (default: 0)
-  version: 0, // Schema version number; triggers migrate when mismatched (default: 0)
-  migrate: (state, oldVersion) => state, // Return the migrated state when versions differ
+  version: 0, // Schema version, a finite number of 0 or more (default: 0)
+  migrate: (state, oldVersion) => state, // Called for a record of a lower version
   merge: 'shallow', // How to merge persisted state on hydration: 'shallow' | custom function
   skipHydration: false, // Set true to wait for a manual handle.rehydrate() call
   syncTabs: true, // Opt in to localStorage tab updates (default: false)
   expireIn: 1000, // TTL in ms; expired data is skipped on hydration. Resets on every write
   clearOnExpire: false, // Auto-remove storage key when expired data is found (default: false)
-  onError: (error, operation) => console.error(operation, error),
+  onError: (error, operation, handle) => console.error(operation, error), // Default: console.error
 });
 
 handle.isHydrated; // Whether a hydration attempt has settled, including failures
@@ -189,6 +215,33 @@ persist(userStore, {
 
 On restore, `deserialize` converts the ISO string back into a `Date` object before assigning it to `userStore.birthdate`.
 
+`properties` names top-level keys. To keep a nested field out of storage, such as a token, write a transform for its parent that leaves the field out:
+
+```ts
+class SessionStore {
+  user = {name: '', token: ''};
+}
+
+const sessionStore = createClassyStore(new SessionStore());
+
+persist(sessionStore, {
+  name: 'session',
+  storage: localStorage,
+  properties: [
+    {
+      key: 'user',
+      // The token is never written.
+      serialize: (user) => ({name: user.name}),
+      deserialize: (stored) => {
+        const name = (stored as {name?: unknown} | null)?.name;
+        if (typeof name !== 'string') throw new Error('Expected a user');
+        return {name, token: ''};
+      },
+    },
+  ],
+});
+```
+
 Native `Map` and `Set` need a transform to round-trip their entries through JSON. Replace the live field to notify persistence after an edit, or use a reactive collection for in-place updates. See the [Reactive Collections Tutorial](./REACTIVE_COLLECTIONS_TUTORIAL.md).
 
 ### `storage`
@@ -262,18 +315,22 @@ are limited to same-tab contexts sharing that storage area; async and custom
 adapters do not emit browser storage events themselves. `syncTabs` installs a
 browser event listener, so leave it disabled in environments without that API.
 
-Use a distinct key across storage areas. The listener matches the event's key
-and checks its latest value in the emitting area. A same-key event from another
-storage area can therefore update this store too.
+When `storage` is a `Storage`, such as `localStorage`, an event from another
+storage area is ignored, so a `sessionStorage` record under the same key does
+not reach this store. An event without a storage area, which only a script can
+make, is accepted. A custom adapter that is not a `Storage` cannot be compared
+with the event's area, so it accepts a same-key event from any area: give its
+record a key of its own.
 
-Storage deletion events are ignored. Calling `handle.clear()` in one tab does
-not reset another tab's in-memory state. To broadcast a reset, assign the desired
-data and save it, as the logout example does above.
+A storage deletion event changes no state. Calling `handle.clear()` in one tab
+does not reset another tab's in-memory state; it only lets a handle that was not
+writing write again. To broadcast a reset, assign the desired data and save it,
+as the logout example does above.
 
 An event whose value has already been replaced in its storage area is ignored.
 This prevents a delayed event from rolling a newer local save back in the UI.
 Accepted remote updates cancel pending debounced auto-saves and do not write
-the restored state back to storage. Synchronous subscribers can also edit a different field during restoration. Their local change wins for that top-level field in either declaration order, and persistence saves the resulting state. This applies to initial hydration, manual `rehydrate()`, and accepted storage events.
+the restored state back to storage. A restore is all or nothing: it copies every value first, writes them in one transaction, and rolls back every write, in place ones included, if the result cannot be snapshotted, as with a record nested too deep for the engine; such a record is reported as `'parse'` with `persist-invalid`, and the next save replaces it. A nested `__proto__` key is dropped. A synchronous subscriber is told once, after the whole record is in; an edit it makes then is saved. This applies to initial hydration, manual `rehydrate()`, and accepted storage events.
 
 ### Overlapping async operations
 
@@ -283,10 +340,20 @@ state when requested and resolves after that write completes; a failed write
 reports through `onError` and does not block later writes.
 
 `rehydrate()` waits for writes/removals already requested through that handle.
-If another read, save, clear, accepted storage event, or local mutation supersedes
-an in-flight read, its result is ignored. In particular, typing while initial
-async hydration is pending keeps the newer local state. An ignored read still
-settles its promise; hydration completion does not guarantee that stored data won.
+If another read, an explicit `save()` or `clear()`, or an accepted storage event
+supersedes an in-flight read, its result is ignored. An ignored read still settles
+its promise.
+
+A local edit does not supersede a read. Stored data is restored field by field:
+a field you edited while the read was in flight keeps your newer value, including
+when the edit was nested inside it, and every other stored field is still
+restored. Typing into one field during a slow initial hydration therefore keeps
+what you typed without losing the rest of the saved state.
+
+Background saves wait for the read as well. An edit made while the read is pending
+is saved once the read settles, together with the fields it restored, so it can
+never replace the stored record with default values first. Hydration completion
+still does not guarantee that every stored field won.
 
 `clear()` cancels pending auto-saves and removes stored data after earlier issued
 writes finish. Later edits can persist again. `dispose()` skips queued writes
@@ -297,7 +364,7 @@ need coordination at the application or adapter level.
 
 ### `expireIn` & `clearOnExpire` (Expiration / TTL)
 
-Use `expireIn` to stamp a time-to-live (in milliseconds) on saved data. Hydration skips an expired payload and preserves the store's current values, which are usually its defaults during initialization. Any stored `expiresAt` timestamp is honored on read, even if the reading handle does not specify `expireIn`.
+Use `expireIn` to stamp a time-to-live (in milliseconds) on saved data. Hydration skips an expired payload and preserves the store's current values, which are usually its defaults during initialization. Any stored `expiresAt` timestamp is honored on read, even if the reading handle does not specify `expireIn`. A record of the configured version without one, saved before `expireIn` was set, is saved again with an `expiresAt` when it is read.
 
 ```ts
 persist(sessionStore, {
@@ -346,8 +413,10 @@ persist(sessionStore, {
 
 Create the store per request or provider from matching initial data. Call
 `prepareStoreForHydration(store)` from `@codebelt/classy-store/react/server`
-before rendering or starting persistence. This preserves the server snapshot
-for boundaries that hydrate after the live store changes.
+before rendering, and on the client before `persist(store)`: with a
+synchronous storage, `persist()` restores the stored record before it
+returns. This preserves the server snapshot for boundaries that hydrate after
+the live store changes.
 
 Attach persistence in a client effect. The effect owns the handle and disposes
 it during cleanup, including Strict Mode replay:
@@ -385,9 +454,16 @@ accesses browser storage only inside the effect. Avoid module-level mutable
 stores or shared in-memory storage adapters on the server, where they can mix
 state across requests.
 
-`skipHydration: true` delays the initial read until `rehydrate()` is called.
-It does not delay writes, and it does not replace snapshot preparation for
-streamed or selective hydration. If no manual timing is needed, omit it and
+`skipHydration: true` delays the initial read until `rehydrate()` is called,
+and with it every write: a handle writes only after it has read, so nothing
+is saved until `rehydrate()` has been called, and a `save()` before it
+rejects. An edit made before then stays in the store, wins for the field it
+changed when the read restores a record, and is saved after the read. With
+`syncTabs`, a storage event from another tab changes nothing before the first
+`rehydrate()` either: it restores nothing and turns no saving on.
+`rehydrate()` reads the storage as it is when it is called, so nothing the
+event carried is lost. It does
+not replace snapshot preparation for streamed or selective hydration. If no manual timing is needed, omit it and
 let the effect's `persist()` call start automatic hydration.
 
 See [React SSR](./REACT_SSR.md), [store scoping](./REACT_SCOPING.md), and
@@ -412,6 +488,11 @@ formStore.name = 'Jo';
 formStore.name = 'John';
 // One write to storage, 500ms after the last mutation.
 ```
+
+A debounced save that is still waiting is written at once when the page is
+hidden (`pagehide`), so closing the tab does not lose it. A synchronous storage
+such as `localStorage` completes that write; an asynchronous one only starts
+it.
 
 ### `version`, `migrate`, & `merge` (Version Migration and Strategies)
 
@@ -441,10 +522,78 @@ persist(todoStore, {
 });
 ```
 
-Migration runs only when stored and configured versions differ. Without a
-`migrate` callback, a version mismatch does not reject the payload. Validate the
-versions and shapes your application accepts. Migration and hydration do not
-automatically rewrite storage; a later save writes the configured version.
+A version is a finite number of 0 or more, `1.1` included, in the option and
+in a stored record. A stored record with no `version` field counts as version
+`0`; any other value, `null` and `"2"` included, leaves nothing to keep.
+
+`migrate` is called only for a record of a lower version. Without a `migrate`
+callback, a record of a lower version is ignored: the store keeps its current
+state and no error is reported. Raising `version` without providing `migrate`
+is therefore how you discard an old format. A record of a higher version was
+written by a newer build of your application: it is reported, `migrate` is not
+called, and this handle does not write over it. `migrate` must return a plain
+object, synchronously. Validate the versions and shapes your `migrate`
+accepts. Migration and hydration do not automatically rewrite storage; a later
+save writes the configured version, so a user who only looks keeps the old
+record. One thing is written back at load: a record of the configured version
+that has no `expiresAt`, or `null`, read by a handle whose `expireIn` is a
+finite number, is saved again with an `expiresAt`, through the ordinary save
+and its debounce, so that it can expire. A record that arrives from another
+tab is never written back.
+
+#### A handle writes only after it has read
+
+Until its first read has settled, a handle saves nothing: with
+`skipHydration` until the first `rehydrate()`, and with a storage that
+returns a promise while the first read is in flight. An edit made before then
+is kept in the store; when the read restores a record, the edit wins for the
+field it changed, the other fields are restored, and the result is saved. A
+`save()` before then is reported as `'write'` and rejects with an `Error`
+carrying `persist-unread`. `clear()` works at any time, and the handle writes
+after it. A read that fails counts as no read, so the handle does not write
+over the record it could not read.
+
+#### Stored records that are not restored
+
+A record that is read and not restored is one of five kinds:
+
+| Kind                          | What it is                                                                                                                                                                                                                                                                | What happens                                                                                |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Nothing to keep               | Not JSON; an envelope that is not an object; a `state` that is not a plain object; a version that is not a finite number of 0 or more; an `expiresAt` that is neither a number, `null` nor missing; a record nested too deep to restore, or whose restore was rolled back | Reported as `'parse'`. The next save replaces it                                            |
+| A lower version, no `migrate` | The documented way to drop an old format                                                                                                                                                                                                                                  | Not used and not reported. The next save replaces it                                        |
+| From a newer version          | Its version is above the configured one                                                                                                                                                                                                                                   | Reported as `'parse'`. `migrate` is not called. The handle does not write while it is there |
+| Not migrated or not merged    | `migrate`, `merge` or a `deserialize` threw, or `migrate` or `merge` returned a promise or something that is not a plain object                                                                                                                                           | Reported as `'parse'`. The handle does not write while it is there                          |
+| Not read                      | The read itself failed, or the store could not be snapshotted before it                                                                                                                                                                                                   | Reported as `'read'`. It counts as no read, so the handle does not write                    |
+
+A record whose time has elapsed is expired whatever its version, and is
+treated as expired before its version is looked at.
+
+While a handle does not write, an edit stays in the store and is not saved,
+and is not reported again; `save()` reports as `'write'` and rejects with the
+error that `lastError` holds, and a `rehydrate()` that finds the record again
+reports and rejects. The handle writes again after `clear()`, after a
+`rehydrate()` that restores a record, finds none or finds one with nothing to
+keep, and when another tab writes such a record or removes it. Edits made in
+the meantime are restored over if a later `rehydrate()` restores a record.
+
+Not writing is the failure that can be undone: a corrected release can still
+read the record. To give it up instead, call `clear()` from `onError`, which
+receives the handle as its third argument:
+
+```ts
+persist(todoStore, {
+  name: 'todo-store',
+  storage: localStorage,
+  onError: (error, operation, handle) => {
+    if (operation === 'parse') void handle.clear();
+  },
+});
+```
+
+Two losses stay, and nothing reports them. A tab of an older build that read
+the record before a newer build wrote it, and does not use `syncTabs`, writes
+over the newer record at its next edit: it cannot know. And a `migrate` that
+returns a wrong result without throwing is saved at the user's next edit.
 
 **Merge Strategies**
 
@@ -544,7 +693,7 @@ if (handle.isHydrated) {
 }
 ```
 
-Hydration is asynchronous even with `localStorage`: read results are applied after an `await`, not before `persist()` returns. Async adapters can take longer, and a read waits for earlier writes. With `skipHydration: true`, `hydrated` stays pending until a manual hydration attempt settles; disposal alone does not resolve a never-started attempt. Once `isHydrated` becomes true, later reads do not reset it to false.
+With a synchronous storage such as `localStorage`, the first read is restored before `persist()` returns, and `isHydrated` is already true; `rehydrate()` likewise restores before it returns. Only a storage that returns a promise is awaited, and a read waits for earlier writes of the same handle. `hydrated` settles even when the store cannot be snapshotted at the start of the read; that failure is reported as `'read'`, through `onError` or with `console.error`, and counts as no read. With `skipHydration: true`, `hydrated` stays pending until a manual hydration attempt settles; disposal alone does not resolve a never-started attempt. Once `isHydrated` becomes true, later reads do not reset it to false.
 
 ### Handle operation failures
 
@@ -566,9 +715,13 @@ try {
 }
 ```
 
-An active handle reports failures through `onError` and status before rejecting with the original error. `PersistOperation` identifies the failing step. Reading storage uses `'read'`. Decoding JSON, deserializing properties, migrating, merging, and applying restored fields use `'parse'`. Serializing properties, encoding JSON, and writing storage use `'write'`. Removing data uses `'remove'`. Later queued saves can still run after a failure. `rehydrate()` also waits for expired-data removal when `clearOnExpire` is enabled and rejects if that removal fails.
+An active handle reports failures through `onError` and status before rejecting with the original error. `onError(error, operation, handle)` receives the handle as its third argument; with a synchronous storage a report from the first read comes before `persist()` has returned. Without `onError`, each report is one `console.error` call, in every build: its first argument is `@codebelt/classy-store [persist-failed]: <operation> "<key>"` and its second is the error. An error that `onError` throws is logged with `console.error`.
 
-An obsolete read superseded by a local edit or newer request is still ignored. Calls on a disposed handle reject; explicit queued writes cancelled by disposal also reject without invoking the adapter. Disposal errors do not invoke `onError` or publish more status.
+What a report carries: the value that was thrown when the library did not throw it (the storage's error, the error of a `serialize`, `deserialize`, `migrate` or `merge`, or the `SyntaxError` of `JSON.parse`), and otherwise an `Error` whose message carries a code: `persist-invalid` for a record that parses and has nothing to keep, `persist-newer` for a record of a newer version, and `persist-not-plain` for a `migrate` or `merge` that returned a promise or a value that is not a plain object, and `persist-unread` for a `save()` before the first read has settled. The [error codes](./ERRORS.md) page describes each.
+
+`PersistOperation` identifies the failing step. Reading storage uses `'read'`, as does a store that cannot be snapshotted at the start of a read. Decoding JSON, deserializing properties, migrating, merging, and applying restored fields use `'parse'`. Serializing properties, encoding JSON, and writing storage use `'write'`. Removing data uses `'remove'`. Later queued saves can still run after a failure. `rehydrate()` also waits for expired-data removal when `clearOnExpire` is enabled and rejects if that removal fails.
+
+An obsolete read superseded by a newer request, an explicit save or a clear is still ignored. Calls on a disposed handle reject; explicit queued writes cancelled by disposal also reject without invoking the adapter. Disposal errors do not invoke `onError` or publish more status.
 
 Handle rejected promises in DOM event handlers, for example `onClick={() => { void handle.save().catch(showError); }}`. Use `try`/`catch` inside an async handler when the UI also needs to show success.
 
@@ -605,7 +758,10 @@ async function saveAndContinue(continueNavigation: () => void) {
 
 `save()` cancels the pending debounce timer and requests a write of the current
 state immediately. It waits behind earlier writes, including when a synchronous
-adapter's prior operation is still settling. Browser unload handlers cannot
+adapter's prior operation is still settling. With a synchronous storage, the
+first `clear()` of a task, and the first `save()` of a task on a handle that
+writes, reach the storage before they return; a later call in the same task
+waits behind it. Browser unload handlers cannot
 guarantee that queued or async writes finish.
 
 ### `dispose()` (Stop persisting)

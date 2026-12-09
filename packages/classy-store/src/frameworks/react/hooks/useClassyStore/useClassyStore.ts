@@ -9,6 +9,7 @@ import {
 } from '../../../../storeRuntime';
 import type {Snapshot} from '../../../../types';
 import {SnapshotTargetCache} from '../../utils/snapshotTargetCache/snapshotTargetCache';
+import {TrackedProxyCache} from '../../utils/trackedProxyCache/trackedProxyCache';
 import {TrackingReadMap} from '../../utils/trackingReadMap/trackingReadMap';
 import type {
   EqualityFn,
@@ -89,14 +90,16 @@ export function useClassyStore<T extends object, S>(
   // Weak keys release old dependencies as their snapshots become unreachable.
   const committedReads = useRef(new WeakMap<object, unknown>()).current;
   const affected = new TrackingReadMap(committedReads);
-  const proxyCache = useRef(new WeakMap<object, unknown>()).current;
+  const proxyCache = useRef(new TrackedProxyCache()).current;
   let previousAutoSnapshot: Snapshot<T> | undefined;
   const getSnapshot = (): Snapshot<T> | S => {
     if (getSelectedSnapshot) return getSelectedSnapshot();
     const nextSnapshot = snapshot(proxyStore);
     if (
       previousAutoSnapshot &&
-      !isChanged(previousAutoSnapshot, nextSnapshot, affected)
+      // The fourth argument is proxy-compare's guard for a snapshot that
+      // holds a cycle (decision 44).
+      !isChanged(previousAutoSnapshot, nextSnapshot, affected, new WeakMap())
     ) {
       return previousAutoSnapshot;
     }

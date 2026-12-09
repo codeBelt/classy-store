@@ -1,0 +1,83 @@
+[
+  {
+    "file": "src/snapshot/snapshot.ts",
+    "scope": "snapshotPrototype",
+    "mutator": "ConditionalExpression",
+    "original": "proto === Object.prototype",
+    "replacement": "false",
+    "occurrence": 1,
+    "reason": "Performance only: without the check, Object.prototype goes to the table, and the first time to deriveSnapshotPrototype(), whose walk stops at once because Object.prototype's own prototype is null; it records Object.prototype as its own answer. A plain object's snapshot gets Object.prototype either way; the check saves a WeakMap lookup per plain object."
+  },
+  {
+    "file": "src/snapshot/snapshot.ts",
+    "scope": "readSnapshotGetter",
+    "mutator": "ConditionalExpression",
+    "original": "cache?.has(key)",
+    "replacement": "false",
+    "occurrence": 1,
+    "reason": "Performance only: the cache is only ever filled for a snapshot, and on a plain read `this` is that snapshot, so evaluateSnapshotGetter() finds the same entry in the same map and returns it. The check saves unwrap() and snapshotNode() on a cached read."
+  },
+  {
+    "file": "src/snapshot/snapshot.ts",
+    "scope": "computeWithTracking > record",
+    "mutator": "ConditionalExpression",
+    "original": "!readProps.has(prop)",
+    "replacement": "true",
+    "occurrence": 1,
+    "reason": "Performance only: a property the getter reads twice, or asks for twice with `in`, or a key list it takes twice, is recorded twice with the same value, because the snapshot is frozen and its getters are memoized. The later check compares that value twice and reaches the same answer."
+  },
+  {
+    "file": "src/snapshot/snapshot.ts",
+    "scope": "computeWithTracking > record",
+    "mutator": "StatementRemoval",
+    "original": "readProps.add(prop);",
+    "replacement": ";",
+    "occurrence": 1,
+    "reason": "Performance only: with nothing remembered as read, a property the getter reads twice, or asks for twice with `in`, or a key list it takes twice, is recorded twice with the same value, because the snapshot is frozen and its getters are memoized. The later check compares that value twice and reaches the same answer."
+  },
+  {
+    "file": "src/snapshot/snapshot.ts",
+    "scope": "markSnapshotForTracking > hasObjectSymbol",
+    "mutator": "OptionalChaining",
+    "original": "descriptor?.value",
+    "replacement": "descriptor.value",
+    "occurrence": 1,
+    "reason": "Same behaviour: the key comes from Object.getOwnPropertySymbols() of the same frozen snapshot a line above, so Object.getOwnPropertyDescriptor() always returns a descriptor there. The optional chain is there for the type checker, which types the descriptor as possibly undefined."
+  },
+  {
+    "file": "src/snapshot/snapshot.ts",
+    "scope": "createSnapshotRecursive",
+    "mutator": "ConditionalExpression",
+    "original": "typeof value === 'object' && value !== null",
+    "replacement": "true",
+    "occurrence": 1,
+    "reason": "Performance only: a primitive or null element is never a child node, so snapshotValue() finds no child under its index and returns the value as it is. The check saves the String() of the index and the map lookup for every element of a list of primitives."
+  },
+  {
+    "file": "src/snapshot/snapshot.ts",
+    "scope": "createSnapshotRecursive",
+    "mutator": "ConditionalExpression",
+    "original": "typeof value === 'object'",
+    "replacement": "true",
+    "occurrence": 1,
+    "reason": "Performance only: a primitive or null element is never a child node, so snapshotValue() finds no child under its index and returns the value as it is. The check saves the String() of the index and the map lookup for every element of a list of primitives."
+  },
+  {
+    "file": "src/snapshot/snapshot.ts",
+    "scope": "createSnapshotRecursive",
+    "mutator": "LogicalOperator",
+    "original": "typeof value === 'object' && value !== null",
+    "replacement": "typeof value === 'object' || value !== null",
+    "occurrence": 1,
+    "reason": "Performance only: a primitive or null element is never a child node, so snapshotValue() finds no child under its index and returns the value as it is. The check saves the String() of the index and the map lookup for every element of a list of primitives."
+  },
+  {
+    "file": "src/snapshot/snapshot.ts",
+    "scope": "createSnapshotRecursive",
+    "mutator": "ConditionalExpression",
+    "original": "value !== null",
+    "replacement": "true",
+    "occurrence": 1,
+    "reason": "Performance only: a primitive or null element is never a child node, so snapshotValue() finds no child under its index and returns the value as it is. The check saves the String() of the index and the map lookup for every element of a list of primitives."
+  }
+]

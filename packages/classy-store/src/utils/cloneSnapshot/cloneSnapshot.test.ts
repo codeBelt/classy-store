@@ -40,6 +40,16 @@ describe('cloneSnapshotValue', () => {
     expect(shared.count).toBe(1);
   });
 
+  it('copies a field named length of a plain object, and passes primitives through', () => {
+    const source = Object.freeze({length: 3, name: 'list'});
+
+    const clone = cloneSnapshotValue(source, new WeakMap());
+
+    expect(clone).toEqual({length: 3, name: 'list'});
+    expect(cloneSnapshotValue(5, new WeakMap())).toBe(5);
+    expect(cloneSnapshotValue(null, new WeakMap())).toBeNull();
+  });
+
   it('retains cycles without linking the copy back to the source', () => {
     const source: {count: number; self?: unknown} = {count: 1};
     source.self = source;
@@ -97,6 +107,30 @@ describe('cloneSnapshotValue', () => {
     expect(old.record.value).toBe(2);
   });
 
+  it('leaves a cloned accessor removable and replaceable', () => {
+    const store = createClassyStore({
+      record: {
+        count: 2,
+        get value() {
+          return this.count;
+        },
+      },
+    });
+    const clone = () =>
+      cloneSnapshotValue(snapshot(store).record, new WeakMap()) as {
+        count: number;
+        value?: number;
+      };
+
+    const replaced = clone();
+    Object.defineProperty(replaced, 'value', {value: 9, writable: true});
+    expect(replaced.value).toBe(9);
+
+    const removed = clone();
+    expect(delete removed.value).toBe(true);
+    expect('value' in removed).toBe(false);
+  });
+
   it('restores live prototype getters from memoized snapshots', () => {
     class Profile {
       static [PROXYABLE] = true;
@@ -114,6 +148,7 @@ describe('cloneSnapshotValue', () => {
     clone.name = 'Alicia';
 
     expect(clone).toBeInstanceOf(Profile);
+    expect(Object.getPrototypeOf(clone)).toBe(Profile.prototype);
     expect(clone.greeting).toBe('Hello, Alicia');
     expect(previous.greeting).toBe('Hello, Alice');
   });
@@ -159,5 +194,34 @@ describe('cloneSnapshotValue', () => {
     clone[0] = 'Alicia';
     expect(clone.firstName).toBe('Alicia');
     expect(source.firstName).toBe('Alice');
+  });
+
+  it('returns the value a caller put in the map, also for one that is not proxyable', () => {
+    class Node {
+      self?: Node;
+    }
+    const source = new Node();
+    source.self = source;
+    Object.freeze(source);
+    const stand = {};
+    const clones = new WeakMap<object, object>([[source, stand]]);
+
+    expect(cloneSnapshotValue(source, clones)).toBe(stand);
+    expect(cloneSnapshotValue(source, new WeakMap())).toBe(source);
+  });
+
+  it('keeps an own `__proto__` key of a snapshot, and drops it only from untrusted data', () => {
+    const store = createClassyStore({
+      data: JSON.parse('{"__proto__": {"x": 1}, "a": 1}') as object,
+    });
+    const snap = snapshot(store).data;
+    expect(Object.hasOwn(snap, '__proto__')).toBe(true);
+
+    const kept = cloneSnapshotValue(snap, new WeakMap()) as object;
+    const dropped = cloneSnapshotValue(snap, new WeakMap(), true) as object;
+
+    expect(Object.hasOwn(kept, '__proto__')).toBe(true);
+    expect(Object.hasOwn(dropped, '__proto__')).toBe(false);
+    expect(dropped).toEqual({a: 1});
   });
 });

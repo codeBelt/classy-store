@@ -1,0 +1,375 @@
+{
+  "machine": {
+    "cpu": "Apple M1 Max",
+    "cores": 10,
+    "os": "darwin 27.2.0 arm64"
+  },
+  "bun": {
+    "version": "1.4.5",
+    "engine": "JavaScriptCore",
+    "runs": 5,
+    "metrics": {
+      "raw.read": {
+        "ns": 0.18,
+        "min": 0.173,
+        "max": 0.18
+      },
+      "proxy.read": {
+        "ns": 2.02,
+        "min": 1.99,
+        "max": 2.26
+      },
+      "store.read": {
+        "ns": 11.8,
+        "min": 11.5,
+        "max": 11.8
+      },
+      "store.read.nested": {
+        "ns": 40.2,
+        "min": 39.5,
+        "max": 46.5
+      },
+      "snapshot.read": {
+        "ns": 0.159,
+        "min": 0.155,
+        "max": 0.16
+      },
+      "raw.write": {
+        "ns": 0.334,
+        "min": 0.326,
+        "max": 0.336
+      },
+      "proxy.write": {
+        "ns": 60.6,
+        "min": 60.2,
+        "max": 62
+      },
+      "store.write": {
+        "ns": 107,
+        "min": 106,
+        "max": 109
+      },
+      "store.write.same": {
+        "ns": 16.2,
+        "min": 15.8,
+        "max": 16.6
+      },
+      "store.write.sync": {
+        "ns": 147,
+        "min": 147,
+        "max": 155
+      },
+      "store.write.batched": {
+        "ns": 120,
+        "min": 119,
+        "max": 124
+      },
+      "store.write.nested": {
+        "ns": 171,
+        "min": 166,
+        "max": 175
+      },
+      "store.method": {
+        "ns": 171,
+        "min": 169,
+        "max": 173
+      },
+      "own.method": {
+        "ns": 142,
+        "min": 141,
+        "max": 146
+      },
+      "own.fn.read": {
+        "ns": 24.5,
+        "min": 24.2,
+        "max": 25.1
+      },
+      "store.batch10": {
+        "ns": 1182,
+        "min": 1178,
+        "max": 1229
+      },
+      "array.pushPop": {
+        "ns": 1608,
+        "min": 1600,
+        "max": 1658
+      },
+      "snapshot.cached": {
+        "ns": 7.69,
+        "min": 7.49,
+        "max": 7.95
+      },
+      "snapshot.afterWrite": {
+        "ns": 123896,
+        "min": 122274,
+        "max": 131067
+      },
+      "snapshot.task": {
+        "ns": 346,
+        "min": 345,
+        "max": 356
+      },
+      "snapshot.cached.production": {
+        "ns": 8.36,
+        "min": 7.36,
+        "max": 12.2
+      },
+      "snapshot.task.production": {
+        "ns": 91.3,
+        "min": 86.2,
+        "max": 94.4
+      },
+      "snapshot.first": {
+        "ns": 1608654,
+        "min": 1540803,
+        "max": 1626027
+      },
+      "getter.cached": {
+        "ns": 26.6,
+        "min": 26.1,
+        "max": 26.7
+      },
+      "getter.recompute": {
+        "ns": 351,
+        "min": 298,
+        "max": 430
+      },
+      "getter.rows.recompute": {
+        "ns": 122145,
+        "min": 118541,
+        "max": 124117
+      },
+      "create.small": {
+        "ns": 1438,
+        "min": 1387,
+        "max": 1642
+      },
+      "create.rows": {
+        "ns": 575726,
+        "min": 562573,
+        "max": 615770
+      },
+      "collection.has.primitive": {
+        "ns": 1394,
+        "min": 1358,
+        "max": 1421
+      },
+      "collection.has.object": {
+        "ns": 7327,
+        "min": 7101,
+        "max": 7870
+      },
+      "subscribe": {
+        "ns": 43.5,
+        "min": 42.4,
+        "max": 44.4
+      }
+    },
+    "ratios": {
+      "read": {
+        "ns": 5.8,
+        "min": 5.24,
+        "max": 5.94
+      },
+      "write": {
+        "ns": 1.76,
+        "min": 1.74,
+        "max": 1.77
+      },
+      "getter": {
+        "ns": 13,
+        "min": 11.8,
+        "max": 13.4
+      },
+      "snapshot": {
+        "ns": 3.75,
+        "min": 3.41,
+        "max": 3.92
+      }
+    }
+  },
+  "node": {
+    "version": "24.21.0",
+    "engine": "V8 13.6.233.17-node.53",
+    "runs": 5,
+    "metrics": {
+      "raw.read": {
+        "ns": 0.539,
+        "min": 0.533,
+        "max": 0.55
+      },
+      "proxy.read": {
+        "ns": 22.5,
+        "min": 22,
+        "max": 22.5
+      },
+      "store.read": {
+        "ns": 34.8,
+        "min": 34.7,
+        "max": 35.6
+      },
+      "store.read.nested": {
+        "ns": 107,
+        "min": 104,
+        "max": 108
+      },
+      "snapshot.read": {
+        "ns": 0.458,
+        "min": 0.453,
+        "max": 0.464
+      },
+      "raw.write": {
+        "ns": 0.443,
+        "min": 0.435,
+        "max": 0.446
+      },
+      "proxy.write": {
+        "ns": 148,
+        "min": 147,
+        "max": 150
+      },
+      "store.write": {
+        "ns": 140,
+        "min": 140,
+        "max": 142
+      },
+      "store.write.same": {
+        "ns": 46.4,
+        "min": 46.1,
+        "max": 47.7
+      },
+      "store.write.sync": {
+        "ns": 233,
+        "min": 230,
+        "max": 237
+      },
+      "store.write.batched": {
+        "ns": 149,
+        "min": 146,
+        "max": 150
+      },
+      "store.write.nested": {
+        "ns": 279,
+        "min": 275,
+        "max": 283
+      },
+      "store.method": {
+        "ns": 250,
+        "min": 247,
+        "max": 254
+      },
+      "own.method": {
+        "ns": 236,
+        "min": 234,
+        "max": 249
+      },
+      "own.fn.read": {
+        "ns": 50.3,
+        "min": 49.6,
+        "max": 51.3
+      },
+      "store.batch10": {
+        "ns": 1446,
+        "min": 1420,
+        "max": 1459
+      },
+      "array.pushPop": {
+        "ns": 3178,
+        "min": 2940,
+        "max": 3315
+      },
+      "snapshot.cached": {
+        "ns": 18.3,
+        "min": 17.6,
+        "max": 19.2
+      },
+      "snapshot.afterWrite": {
+        "ns": 49557,
+        "min": 47249,
+        "max": 54295
+      },
+      "snapshot.task": {
+        "ns": 661,
+        "min": 657,
+        "max": 677
+      },
+      "snapshot.cached.production": {
+        "ns": 18.3,
+        "min": 17.8,
+        "max": 19.7
+      },
+      "snapshot.task.production": {
+        "ns": 290,
+        "min": 284,
+        "max": 291
+      },
+      "snapshot.first": {
+        "ns": 2372910,
+        "min": 2142722,
+        "max": 3280451
+      },
+      "getter.cached": {
+        "ns": 53.1,
+        "min": 52.5,
+        "max": 55.3
+      },
+      "getter.recompute": {
+        "ns": 336,
+        "min": 332,
+        "max": 360
+      },
+      "getter.rows.recompute": {
+        "ns": 214151,
+        "min": 211129,
+        "max": 223602
+      },
+      "create.small": {
+        "ns": 5394,
+        "min": 3768,
+        "max": 6991
+      },
+      "create.rows": {
+        "ns": 1328143,
+        "min": 1282181,
+        "max": 1597469
+      },
+      "collection.has.primitive": {
+        "ns": 2168,
+        "min": 2144,
+        "max": 2209
+      },
+      "collection.has.object": {
+        "ns": 23697,
+        "min": 23060,
+        "max": 25366
+      },
+      "subscribe": {
+        "ns": 54.6,
+        "min": 53.3,
+        "max": 59.2
+      }
+    },
+    "ratios": {
+      "read": {
+        "ns": 1.55,
+        "min": 1.54,
+        "max": 1.58
+      },
+      "write": {
+        "ns": 0.947,
+        "min": 0.947,
+        "max": 0.956
+      },
+      "getter": {
+        "ns": 2.41,
+        "min": 2.34,
+        "max": 2.46
+      },
+      "snapshot": {
+        "ns": 0.81,
+        "min": 0.792,
+        "max": 0.854
+      }
+    }
+  }
+}

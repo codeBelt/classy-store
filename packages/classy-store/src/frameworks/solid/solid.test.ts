@@ -1,18 +1,29 @@
-import {describe, expect, it} from 'bun:test';
-import {createRoot, getOwner, runWithOwner} from 'solid-js';
+import {describe, expect, it, spyOn} from 'bun:test';
+import {
+  createRoot,
+  createSignal,
+  flush,
+  getOwner,
+  runWithOwner,
+} from 'solid-js';
 import {createClassyStore, getInternal, subscribe} from '../../core/core';
 import {snapshot} from '../../snapshot/snapshot';
+import * as runtime from '../../storeRuntime';
 import {useClassyStore} from './solid';
 
 // Bun resolves Solid's server runtime. Client scheduling is tested in Playwright.
 describe('solid useClassyStore', () => {
   it('validates the store before checking ownership', () => {
-    expect(() => useClassyStore({count: 0})).toThrow(/not a store proxy/);
+    expect(() => useClassyStore({count: 0})).toThrow(
+      /^@codebelt\/classy-store \[not-a-store\]$/,
+    );
   });
 
   it('rejects calls without an owner before subscribing', () => {
     const store = createClassyStore({count: 0});
-    expect(() => useClassyStore(store)).toThrow(/active Solid owner/);
+    expect(() => useClassyStore(store)).toThrow(
+      /^@codebelt\/classy-store \[solid-no-owner\]: useClassyStore\(\)$/,
+    );
     expect(getInternal(store).syncListeners.size).toBe(0);
     expect(getInternal(store).batchedListeners.size).toBe(0);
   });
@@ -25,7 +36,9 @@ describe('solid useClassyStore', () => {
       return current;
     });
     runWithOwner(owner, () => {
-      expect(() => useClassyStore(store)).toThrow(/active Solid owner/);
+      expect(() => useClassyStore(store)).toThrow(
+        /^@codebelt\/classy-store \[solid-no-owner\]: useClassyStore\(\)$/,
+      );
     });
     expect(getInternal(store).syncListeners.size).toBe(0);
     expect(getInternal(store).batchedListeners.size).toBe(0);
@@ -113,5 +126,58 @@ describe('solid useClassyStore', () => {
     }
     expect(getInternal(store).syncListeners.size).toBe(0);
     expect(getInternal(store).batchedListeners.size).toBe(0);
+  });
+
+  it('builds one snapshot at the read after many direct writes', () => {
+    const store = createClassyStore({rows: [0, 0, 0, 0, 0]});
+    createRoot((dispose) => {
+      const state = useClassyStore(store);
+      const taken = spyOn(runtime, 'snapshot');
+      try {
+        for (let index = 0; index < 100; index++) store.rows[index % 5] = index;
+        expect(taken).not.toHaveBeenCalled();
+        flush();
+        expect(state().rows).toEqual([95, 96, 97, 98, 99]);
+        expect(state()).toBe(snapshot(store));
+        expect(taken).toHaveBeenCalledTimes(2);
+      } finally {
+        taken.mockRestore();
+        dispose();
+      }
+    });
+  });
+
+  it('shows a write at the read when Solid shows a signal write, as before', () => {
+    const store = createClassyStore({count: 0});
+    createRoot((dispose) => {
+      const state = useClassyStore(store);
+      const [native, setNative] = createSignal(0);
+      try {
+        store.count = 1;
+        setNative(1);
+        // The server runtime shows both at once; the client after flush().
+        expect(state().count).toBe(native());
+        flush();
+        expect(state().count).toBe(1);
+        expect(native()).toBe(1);
+      } finally {
+        dispose();
+      }
+    });
+  });
+
+  it('holds the last delivered value when read after disposal', () => {
+    const store = createClassyStore({count: 0});
+    const state = createRoot((dispose) => {
+      const accessor = useClassyStore(store);
+      store.count = 1;
+      dispose();
+      return accessor;
+    });
+    store.count = 2;
+    flush();
+    expect(state().count).toBe(1);
+    expect(state()).toBe(state());
+    expect(getInternal(store).syncListeners.size).toBe(0);
   });
 });

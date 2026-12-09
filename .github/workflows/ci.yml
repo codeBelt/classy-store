@@ -3,23 +3,41 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   ci:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        # The floor guard compares against the commit the pull request started from.
+        with: {fetch-depth: 0}
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "24"
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: "1.4.3"
+          bun-version: "1.4.4"
       - run: bun install --frozen-lockfile
+      # Reports known advisories in the lockfile; a finding does not fail the run.
+      - name: Dependency advisories (bun audit, report only)
+        run: bun audit
+        continue-on-error: true
       - run: bun run lint
-      - run: bun run test
+      # A pull request is checked out as a merge of its head into main; the
+      # guard judges the branch's own commits, up to the head.
+      - name: Floor of CONSTRAINTS.md (no silenced check, skipped test or loosened rule)
+        run: node scripts/floor-guard.mjs --head ${{ github.event.pull_request.head.sha }}
+      - name: Unit tests, with every source file at full line and function coverage
+        run: bun run test:coverage
       # Packed-consumer typechecks resolve the package's generated declarations.
       - run: bun run build
       - run: bun run typecheck
+      - name: Published package shape (publint, arethetypeswrong)
+        run: bun run --filter @codebelt/classy-store check:package
+      - name: Bundle size budgets
+        run: bun packages/classy-store/tests/size/runSize.ts
       - name: Solid 2 example production build
         run: bun run --filter classy-store-solid-example build
       - name: Angular 22 example production build

@@ -37,15 +37,31 @@ const state = useClassyStore(counter);
 
 ## Timing and cleanup
 
-Vue's `useClassyStore(store)` updates its shallow ref synchronously, so computed
-values are current immediately after an action and `await nextTick()` waits for
-Vue's DOM update. Vue still batches rendering. Call the hook synchronously in
-`setup()` / `<script setup>` or inside `effectScope().run()`; it throws without an
-active scope, and stops subscribing when that scope is stopped. For inputs, use
-`:value` with an action in `@input`, or a writable `computed` that reads the
-snapshot and writes through a store action. Do not bind `v-model` directly to
-readonly snapshot fields. The Vue adapter supports Vue 3.2 through the rest of
-Vue 3 (`^3.2.0`). Its public return type uses `Ref<Snapshot<T>>`, which is available
-in Vue 3.2.0; the runtime still uses a shallow ref.
+Vue's `useClassyStore(store)` returns a read-only ref. A store write marks the
+ref as changed at once, and the snapshot is taken when the ref is next read, so
+computed values are current immediately after an action and `await nextTick()`
+waits for Vue's DOM update. Vue still batches rendering. A loop of direct
+writes outside a store method marks the ref once per write and still takes one
+snapshot at the next read; wrap the loop in `batch()` to tell Vue once.
+
+Call the composable synchronously in `setup()` / `<script setup>` or inside
+`effectScope().run()`; it throws [`vue-no-scope`](./ERRORS.md#vue-no-scope)
+without an active scope, and stops subscribing when that scope is stopped. A
+ref read after its scope stopped holds the last value it was told of.
+
+The ref is typed `Readonly<Ref<Snapshot<T>>>`. It is a custom ref, not a
+`shallowRef`, so `isShallow()` on it is `false`. A write to `.value` throws a
+`TypeError` with the code [`vue-readonly`](./ERRORS.md#vue-readonly). Change
+state through store methods. For inputs, use `:value` with an action in
+`@input`, or a writable `computed` that reads the snapshot and writes through a
+store action. Do not bind `v-model` directly to the ref or to readonly snapshot
+fields.
+
+In a server render (`renderToString`), the ref subscribes to nothing and reads
+the store at every read, so a store shared by requests gains no listener, and a
+write made in `onServerPrefetch` is rendered.
+
+The Vue adapter supports Vue 3.2 through the rest of Vue 3 (`^3.2.0`). Its
+return type uses only `Ref`, which Vue 3.2.0 exports.
 
 [Runnable Vue example](https://github.com/codeBelt/classy-store/tree/main/examples/vue).

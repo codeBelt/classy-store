@@ -1,0 +1,38 @@
+{
+  ".": {
+    "budget": 5524,
+    "ceiling": 5575
+  },
+  "./utils": {
+    "budget": 4307,
+    "ceiling": 4350
+  },
+  "./collections": {
+    "budget": 894,
+    "ceiling": 950
+  },
+  "./react": {
+    "budget": 1691,
+    "ceiling": 1750
+  },
+  "./react/server": {
+    "budget": 158,
+    "ceiling": 200
+  },
+  "./vue": {
+    "budget": 342,
+    "ceiling": 400
+  },
+  "./svelte": {
+    "budget": 174,
+    "ceiling": 225
+  },
+  "./angular": {
+    "budget": 350,
+    "ceiling": 425
+  },
+  "./solid": {
+    "budget": 317,
+    "ceiling": 375
+  }
+}

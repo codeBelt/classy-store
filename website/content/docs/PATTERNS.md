@@ -95,6 +95,10 @@ function PushToggle() {
 }
 ```
 
+### Parent pointers
+
+A tree whose nodes hold their parent works, and its snapshots keep the cycle, but everything on a cycle gets a new snapshot on every write to any of it: with a `parent` field on every node, a write to one node gives every node a new snapshot. Where structural sharing matters, store the parent's id (`parentId: string`) and look it up, or hold the parent in an object the store does not proxy, such as a class instance, so the store does not follow it.
+
 ### Array operations
 
 Snapshots preserve sparse array length and holes. Assigning `undefined` to an empty slot creates an own element that appears in `Object.keys()`.
@@ -154,7 +158,11 @@ const filtered = useClassyStore(myStore, (state) => state.filtered);
 When a dependency changes, a getter can produce a new object or array with equal
 contents; custom equality can still help there. Keep getters pure and based on
 explicit store property reads. Time, external variables, and property enumeration
-alone do not invalidate their dependency cache.
+alone do not invalidate their dependency cache. A getter must not write to the
+store it reads: a write to its own object while it runs throws
+[`getter-write`](./ERRORS.md#getter-write). To derive from another store, hold
+that store as a field and read it through `this`; a getter that reads another
+store by a module-level reference is not recomputed when that store changes.
 
 ### Working with Date and RegExp
 
