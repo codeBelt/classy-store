@@ -803,8 +803,10 @@ describe('getters that reach beyond their own fields', () => {
     expect(cart.gross).toBe(7);
   });
 
-  // FINDING: the same holds on snapshots, including the snapshot after an unrelated write.
-  it('a snapshot getter that reads another store keeps its result after that store changes', () => {
+  // A snapshot getter's read through a live store is not recorded, so the
+  // snapshot keeps its result; the next snapshot runs it again (S1 of the
+  // second independent review).
+  it('a snapshot getter that reads another store keeps its result on its snapshot, and runs again on the next', () => {
     const rates = createClassyStore({tax: 1});
     const cart = createClassyStore({
       net: 1,
@@ -822,7 +824,7 @@ describe('getters that reach beyond their own fields', () => {
 
     cart.note = 'later';
     expect(snapshot(cart)).not.toBe(first);
-    expect(snapshot(cart).gross).toBe(2);
+    expect(snapshot(cart).gross).toBe(6);
   });
 
   // FINDING: a getter that reads its own child through a reference held outside `this` is never re-run.

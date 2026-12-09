@@ -140,14 +140,17 @@ export function identityOf(value: unknown): unknown {
  * Getters being evaluated, outermost first. A frame covers the check of the
  * cached entry as well as the run of the body, so a getter asked for again
  * before it answered is a cycle either way. `seen` is set only while the body
- * runs: nothing is recorded while the entry is checked.
+ * runs: nothing is recorded while the entry is checked. `live` marks a read
+ * that the frame did not record; only a snapshot getter's frame is asked.
  */
-const trackerStack: {
+type Frame = {
   internal: StoreInternal;
   prop: string | symbol;
   deps: DepEntry[];
   seen?: Set<string | symbol>;
-}[] = [];
+  live?: true;
+};
+const trackerStack: Frame[] = [];
 
 /** Recorded for a property that did not exist: a value like any other. */
 const MISSING = Symbol();
@@ -169,6 +172,10 @@ function versionOf(value: unknown): number {
  * time the run reads it: the value, and the version of the store node the
  * value is, or -1. A read on another node is not recorded: a child's subtree
  * is covered by the child's version. Called only while a getter runs.
+ *
+ * A snapshot getter's frame records nothing, so any read through a live store
+ * while it is the innermost marks it: an arrow function of a `ClassyStore`
+ * subclass, or a reference to a store, reads state the snapshot cannot check.
  */
 function recordDep(
   internal: StoreInternal,
@@ -177,8 +184,11 @@ function recordDep(
   version: number,
 ): void {
   const frame = trackerStack[trackerStack.length - 1];
-  if (frame.internal !== internal || !frame.seen || frame.seen.has(prop))
+  if (!frame.seen) {
+    frame.live = true;
     return;
+  }
+  if (frame.internal !== internal || frame.seen.has(prop)) return;
   frame.seen.add(prop);
   frame.deps.push({prop, value, version});
 }
@@ -274,7 +284,7 @@ function evaluateComputed(
     }
   }
 
-  const frame: (typeof trackerStack)[number] = {internal, prop, deps: []};
+  const frame: Frame = {internal, prop, deps: []};
   trackerStack.push(frame);
   try {
     if (cached && areDepsValid(internal, cached.deps)) {
@@ -354,9 +364,12 @@ export function enterSnapshotGetter(internal: StoreInternal): void {
   trackerStack.push({internal, prop: SNAPSHOT_GETTER, deps: []});
 }
 
-/** End the frame `enterSnapshotGetter()` began. */
-export function leaveSnapshotGetter(): void {
-  trackerStack.pop();
+/**
+ * End the frame `enterSnapshotGetter()` began, and tell whether a read through
+ * a live store was made while it was the innermost.
+ */
+export function leaveSnapshotGetter(): boolean | undefined {
+  return (trackerStack.pop() as Frame).live;
 }
 
 // ── Public helpers ────────────────────────────────────────────────────────────

@@ -259,13 +259,18 @@ function computeWithTracking(
   const tracked = new Proxy(snap, handler);
   // The live node counts as having a getter running while the body runs.
   enterSnapshotGetter(internal);
+  let result: unknown;
   try {
-    const result = getterFn.call(tracked);
-    // A getter that returns `this` returns the snapshot, not the tracker.
-    return {deps, result: result === tracked ? snap : result};
+    result = getterFn.call(tracked);
   } finally {
-    leaveSnapshotGetter();
+    // A read through a live store, such as one by an arrow function of a
+    // `ClassyStore` subclass, gave state this snapshot cannot check: the
+    // result holds for this snapshot only, as that of a run that read
+    // nothing does.
+    if (leaveSnapshotGetter()) deps.length = 0;
   }
+  // A getter that returns `this` returns the snapshot, not the tracker.
+  return {deps, result: result === tracked ? snap : result};
 }
 
 /**

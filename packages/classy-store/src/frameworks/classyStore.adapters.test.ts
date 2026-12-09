@@ -104,6 +104,30 @@ describe('a ClassyStore subclass with Svelte', () => {
   });
 });
 
+describe('a ClassyStore getter that calls an arrow helper, with Svelte', () => {
+  it('delivers the new total on each value', () => {
+    class Cart extends ClassyStore {
+      items: number[] = [1, 2];
+      sum = () => this.items.reduce((a, b) => a + b, 0);
+      get total() {
+        return this.sum();
+      }
+      add = (n: number) => {
+        this.items.push(n);
+      };
+    }
+    const cart = new Cart();
+    const totals: number[] = [];
+    const stop = toSvelteStore(cart).subscribe((value) => {
+      totals.push(value.total);
+    });
+    cart.add(10);
+    cart.add(5);
+    expect(totals).toEqual([3, 13, 18]);
+    stop();
+  });
+});
+
 describe('a ClassyStore subclass with Solid', () => {
   it('reads the current snapshot, with the getter right before and after an arrow method, and cleans up with its owner', () => {
     const store = new Counter(2);

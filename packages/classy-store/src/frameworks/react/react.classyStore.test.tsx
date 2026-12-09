@@ -107,3 +107,36 @@ describe('a ClassyStore subclass with React', () => {
     expect(made).toContain(kept as Counter);
   });
 });
+
+describe('a ClassyStore getter that calls an arrow helper, with React', () => {
+  class Cart extends ClassyStore {
+    items: number[] = [1, 2];
+    sum = () => this.items.reduce((a, b) => a + b, 0);
+    get total() {
+      return this.sum();
+    }
+    add = (n: number) => {
+      this.items.push(n);
+    };
+  }
+
+  function SelectorView({cart}: {cart: Cart}) {
+    return <span>{useClassyStore(cart, (state) => state.total)}</span>;
+  }
+  function AutoView({cart}: {cart: Cart}) {
+    return <span>{useClassyStore(cart).total}</span>;
+  }
+
+  it.each([
+    ['selector', SelectorView],
+    ['auto-tracked', AutoView],
+  ] as const)('renders the new total after each write (%s)', (_, View) => {
+    const cart = new Cart();
+    const container = mount(<View cart={cart} />);
+    expect(container.textContent).toBe('3');
+    act(() => cart.add(10));
+    expect(container.textContent).toBe('13');
+    act(() => cart.add(5));
+    expect(container.textContent).toBe('18');
+  });
+});

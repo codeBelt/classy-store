@@ -140,6 +140,7 @@ export const ClassyStore: new () => object;
 - **An arrow-function field is a method**, by the same rule as any function in a field: read through the store, it is one transaction, and a subclass's arrow field that overrides the parent's is one too. See [Which functions are methods](./TUTORIAL.md#which-functions-are-methods)
 - **A callback held in a field is compared on a snapshot**, where it is the function you stored: `snapshot(store).onSave === cb`. Read through the store, it is the store's method of it
 - **Call an arrow method on the store.** Taken from a snapshot it still writes the store, because its `this` is the store, but one write at a time and not as one transaction
+- **A getter that calls an arrow method reads the live store**, because the arrow's `this` is the store. On a snapshot such a getter runs once per snapshot, the first time that snapshot is read, and gives what the store held then: for the snapshot a component renders, that snapshot's own state. An older snapshot read for the first time after a write gives the newer state. So does any snapshot getter that reads a store directly. A getter that reads only `this` keeps its result across snapshots
 - **`createClassyStore(new X())`** returns the same store. `instanceof X` and `instanceof ClassyStore` are true on the store and on its snapshots
 - **The base class takes no arguments**: `super(value)` is a type error
 - **Such a class is reactive wherever it is placed**, in another store or in a list, with no [`PROXYABLE`](#proxyable) marker

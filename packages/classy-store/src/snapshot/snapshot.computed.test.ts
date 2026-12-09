@@ -1021,3 +1021,93 @@ describe('computed getters — a getter that reads nothing while it runs, on sna
     expect(second.copy).toBe(copy);
   });
 });
+
+describe('computed getters — a snapshot getter that reads the live store', () => {
+  const runs = {count: 0};
+  class Cart extends ClassyStore {
+    items: number[] = [1, 2];
+    other = 0;
+    sum = () => this.items.reduce((a, b) => a + b, 0);
+    get total() {
+      runs.count++;
+      return this.sum();
+    }
+    add = (n: number) => {
+      this.items.push(n);
+    };
+  }
+
+  it('gives a ClassyStore getter that calls an arrow field the state of each later snapshot', () => {
+    const cart = new Cart();
+    expect(snapshot(cart).total).toBe(3);
+
+    cart.add(10);
+    expect(snapshot(cart).total).toBe(13);
+
+    cart.other = 1;
+    expect(snapshot(cart).total).toBe(13);
+    cart.add(5);
+    expect(snapshot(cart).total).toBe(18);
+  });
+
+  it('computes it once per snapshot, and not again on the same snapshot', () => {
+    const cart = new Cart();
+    runs.count = 0;
+    const first = snapshot(cart);
+    expect(first.total).toBe(3);
+    expect(first.total).toBe(3);
+    expect(runs.count).toBe(1);
+
+    cart.other = 1;
+    const second = snapshot(cart);
+    expect(second.total).toBe(3);
+    expect(second.total).toBe(3);
+    expect(runs.count).toBe(2);
+  });
+
+  it('gives an older snapshot read first after a write what the live store holds then', () => {
+    const cart = new Cart();
+    const old = snapshot(cart);
+    cart.add(5);
+    // The arrow's `this` is the live store: an old snapshot cannot rebind it.
+    expect(old.total).toBe(8);
+    expect(old.total).toBe(8);
+    expect(snapshot(cart).total).toBe(8);
+  });
+
+  it('marks a getter that reads another live store, and keeps the result of one that reads only `this`', () => {
+    const other = createClassyStore({factor: 2});
+    const store = createClassyStore({
+      n: 1,
+      m: 0,
+      get scaled() {
+        return this.n * other.factor;
+      },
+      get plain() {
+        return [this.n];
+      },
+    });
+    const plain = snapshot(store).plain;
+    expect(snapshot(store).scaled).toBe(2);
+
+    other.factor = 3;
+    store.m = 1;
+    expect(snapshot(store).scaled).toBe(3);
+    expect(snapshot(store).plain).toBe(plain);
+  });
+
+  it('lets a getter that reads a marked getter keep its result while that value is unchanged', () => {
+    class Report extends Cart {
+      label = 'x';
+      get summary() {
+        return [this.label, this.total];
+      }
+    }
+    const report = new Report();
+    const first = snapshot(report).summary;
+    report.other = 1;
+    expect(snapshot(report).summary).toBe(first);
+    report.add(1);
+    expect(snapshot(report).summary).toEqual(['x', 4]);
+  });
+});
