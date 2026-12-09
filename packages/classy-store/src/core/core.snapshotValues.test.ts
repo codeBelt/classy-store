@@ -132,6 +132,38 @@ describe('identity helpers', () => {
 });
 
 describe('PROXYABLE', () => {
+  test.each([
+    ['with the marker', true],
+    ['without the marker', false],
+  ] as const)(
+    'an instance of a subclass of Array is stored and snapshotted as an array, %s',
+    (_, marked) => {
+      class List<T> extends Array<T> {
+        static [PROXYABLE] = marked;
+        get first(): T | undefined {
+          return this[0];
+        }
+      }
+      const list = new List<number>();
+      list.push(1, 2);
+      const store = createClassyStore({list});
+      const listener = mock(() => {});
+      subscribe(store, listener, {sync: true});
+
+      store.list.push(3);
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(store.list).toBeInstanceOf(List);
+
+      const snap = snapshot(store).list;
+      expect(Array.isArray(snap)).toBe(true);
+      expect(Object.isFrozen(snap)).toBe(true);
+      expect(Object.getPrototypeOf(snap)).toBe(Array.prototype);
+      expect(snap).not.toBeInstanceOf(List);
+      expect([...snap]).toEqual([1, 2, 3]);
+      expect((snap as unknown as {first?: number}).first).toBeUndefined();
+    },
+  );
+
   test('a class that opts in is reactive when nested, and keeps its prototype in snapshots', () => {
     class Todo {
       static [PROXYABLE] = true;

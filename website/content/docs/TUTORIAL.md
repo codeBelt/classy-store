@@ -244,7 +244,7 @@ An `async` method is a transaction up to its first `await`. Each write after an 
 
 ## Snapshots
 
-`snapshot()` freezes copies of the root state and nested plain objects, arrays, and reactive collections. A snapshot of an ordinary class instance preserves its prototype. Array snapshots copy the length and occupied indices, preserving holes. Keep named or symbol-keyed metadata on a surrounding object if you need it in the snapshot.
+`snapshot()` freezes copies of the root state and nested plain objects, arrays, and reactive collections. A snapshot of a class instance is an instance of the class; for a class with getters its prototype is derived from the class's, as [Snapshots carry data, getters stay on the class](#snapshots-carry-data-getters-stay-on-the-class) explains. Array snapshots copy the length and occupied indices, preserving holes. Keep named or symbol-keyed metadata on a surrounding object if you need it in the snapshot.
 
 Opaque values such as native `Date`, `Map`, `Set`, functions, and ordinary nested class instances retain their references. Newly allocated getter results retain their own mutability. Treat all snapshot values as readonly and perform actions on the live store.
 

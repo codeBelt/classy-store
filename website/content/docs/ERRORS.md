@@ -242,10 +242,11 @@ time.
 Logged once with `console.warn`, in development only: where
 `process.env.NODE_ENV` is not `'production'`, read by Node or Bun or replaced
 by a bundler. A page with no `process`, in which nothing replaced the
-expression, counts as production. A snapshot was asked for,
-and a field of the object behind the store had changed without a write
+expression, counts as production. A snapshot was asked for, and a field of
+the object behind the store had changed or been added without a write
 through the store, so no subscriber was told and the snapshot does not show
-the change. The text is the field. It is logged once for each object, and
+the change. The text is the field. A field deleted around the store is not
+reported. It is logged once for each object, and
 the fields are compared at most once per task for a store.
 
 The write went around the store. The usual causes:

@@ -479,7 +479,7 @@ const store = createClassyStore({todos: [new Todo()]});
 store.todos[0].toggle(); // notifies subscribers of `store`
 ```
 
-Instances are proxied like plain objects, their getters are memoized, and their snapshots are instances of the class. The class passed to `createClassyStore()` itself needs no marker, and neither does a class that extends [`ClassyStore`](#classystore). `static [PROXYABLE] = false` keeps instances opaque on purpose, which is also the default. [Reactive nested classes](./TUTORIAL.md#reactive-nested-classes)
+Instances are proxied like plain objects, their getters are memoized, and their snapshots are instances of the class. The class passed to `createClassyStore()` itself needs no marker, and neither does a class that extends [`ClassyStore`](#classystore). `static [PROXYABLE] = false` keeps instances opaque on purpose, which is also the default. An instance of a subclass of `Array` is stored and snapshotted as an array whatever its marker: it is proxied as any array is, and its snapshot is a plain frozen array, without its class or the class's getters. [Reactive nested classes](./TUTORIAL.md#reactive-nested-classes)
 
 ### `reactiveMap<K, V>(initial?)`
 
