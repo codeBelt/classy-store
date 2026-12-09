@@ -490,14 +490,17 @@ export function persist<T extends object>(
     const isCurrent = () => !disposed && request === hydrationRequest;
     reading++;
     try {
-      // Stored fields are restored over the state at the start of this read,
-      // or of the first one until a read has settled. A field edited after
-      // that point keeps its newer local value; every other field is restored.
-      if (hasRead || !baseline)
-        baseline = snapshot(proxyStore) as Record<string, unknown>;
-      const restoreOver = baseline;
       let raw: string | null | PromiseLike<string | null>;
+      let restoreOver: Record<string, unknown>;
       try {
+        // Stored fields are restored over the state at the start of this
+        // read, or of the first one until a read has settled. A field edited
+        // after that point keeps its newer local value; every other field is
+        // restored. A store that cannot be snapshotted here fails the read
+        // (R5).
+        if (hasRead || !baseline)
+          baseline = snapshot(proxyStore) as Record<string, unknown>;
+        restoreOver = baseline;
         // A read requested after save()/clear() observes those operations' results.
         if (storageQueue) await storageQueue;
         if (!isCurrent()) return;

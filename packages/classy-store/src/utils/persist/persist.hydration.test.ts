@@ -1,4 +1,4 @@
-import {afterEach, describe, expect, mock, test} from 'bun:test';
+import {afterEach, describe, expect, mock, spyOn, test} from 'bun:test';
 import {ClassyStore, createClassyStore} from '../../core/core';
 import {persist} from './persist';
 import type {PersistHandle} from './persist.types';
@@ -527,18 +527,137 @@ describe('when persist() reads (decision 19)', () => {
     const store = createClassyStore({count: 0, inner});
     broken = true;
     const storage = memoryStorage(stored({count: 7}));
+    // Both reads are reported as read failures (R5).
+    const logged = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const handle = persist(store, {
+        name: 'counter',
+        storage,
+        properties: ['count'],
+      });
+      handles.push(handle);
+
+      expect(handle.isHydrated).toBe(true);
+      await handle.hydrated;
+
+      await expect(handle.rehydrate()).rejects.toThrow('broken');
+      expect(handle.isHydrated).toBe(true);
+      expect(logged).toHaveBeenCalledTimes(2);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  /** A store whose snapshot throws while `broken.on` is set. */
+  function brokenStore() {
+    const broken = {on: false};
+    const inner = new Proxy(
+      {a: 1},
+      {
+        ownKeys(target) {
+          if (broken.on) throw new Error('broken');
+          return Reflect.ownKeys(target);
+        },
+      },
+    );
+    const store = createClassyStore({count: 0, inner});
+    return {store, broken};
+  }
+
+  test('a store that cannot be snapshotted at the start of the first automatic read is reported as a read failure through onError (R5)', async () => {
+    const {store, broken} = brokenStore();
+    const onError = mock(() => {});
+    broken.on = true;
+    const handle = persist(store, {
+      name: 'counter',
+      storage: memoryStorage(stored({count: 7})),
+      properties: ['count'],
+      onError,
+    });
+    handles.push(handle);
+    await handle.hydrated;
+
+    expect(handle.isHydrated).toBe(true);
+    expect(onError).toHaveBeenCalledTimes(1);
+    const [error, operation, passed] = onError.mock.calls[0] as unknown as [
+      Error,
+      string,
+      PersistHandle,
+    ];
+    expect(error.message).toBe('broken');
+    expect(operation).toBe('read');
+    expect(passed).toBe(handle);
+    expect(handle.getSnapshot().lastError).toEqual({error, operation: 'read'});
+    expect(store.count).toBe(0);
+
+    // It counts as no read, as a storage that fails to read does.
+    broken.on = false;
+    await expect(handle.save()).rejects.toThrow('[persist-unread]');
+    expect(onError).toHaveBeenCalledTimes(2);
+    expect((onError.mock.calls[1] as unknown as unknown[])[1]).toBe('write');
+  });
+
+  test('a store that cannot be snapshotted at the start of rehydrate() is reported as a read failure, and rehydrate() rejects with it (R5)', async () => {
+    const {store, broken} = brokenStore();
+    const onError = mock(() => {});
+    const storage = memoryStorage(stored({count: 7}));
     const handle = persist(store, {
       name: 'counter',
       storage,
       properties: ['count'],
+      onError,
     });
     handles.push(handle);
-
-    expect(handle.isHydrated).toBe(true);
-    await handle.hydrated;
+    expect(store.count).toBe(7);
+    // A write to the inner object drops its cached snapshot.
+    broken.on = true;
+    store.inner.a = 2;
 
     await expect(handle.rehydrate()).rejects.toThrow('broken');
-    expect(handle.isHydrated).toBe(true);
+
+    // The write above also schedules a save, which fails after the read.
+    const [error, operation, passed] = onError.mock.calls[0] as unknown as [
+      Error,
+      string,
+      PersistHandle,
+    ];
+    expect(error.message).toBe('broken');
+    expect(operation).toBe('read');
+    expect(passed).toBe(handle);
+
+    // The read before it has settled, so the handle still writes, as after a
+    // rehydrate() whose storage read fails.
+    broken.on = false;
+    store.count = 8;
+    await handle.save();
+    expect(JSON.parse(storage.saved as string).state).toEqual({count: 8});
+  });
+
+  test('without onError, the first read of a store that cannot be snapshotted is logged with console.error (R5)', async () => {
+    const {store, broken} = brokenStore();
+    broken.on = true;
+    const logged = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const handle = persist(store, {
+        name: 'counter',
+        storage: memoryStorage(stored({count: 7})),
+        properties: ['count'],
+      });
+      handles.push(handle);
+      await handle.hydrated;
+
+      expect(logged).toHaveBeenCalledTimes(1);
+      const [message, error] = logged.mock.calls[0] as unknown as [
+        string,
+        Error,
+      ];
+      expect(message).toBe(
+        '@codebelt/classy-store [persist-failed]: read "counter"',
+      );
+      expect(error.message).toBe('broken');
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   // The guide says not to call persist() in a constructor; this pins why.
