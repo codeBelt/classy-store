@@ -309,6 +309,8 @@ so the first column of both tables holds the commit's subject.
 | fix(devtools): handle the panel's pause button (C6.2)                                                            | `./utils`       |          4,220 |      4,305 |
 | fix(snapshot): reuse a getter's memo on a later snapshot only for the same getter                                | `.`             |          5,359 |      5,467 |
 | fix(snapshot): reuse a getter's memo on a later snapshot only for the same getter                                | `./utils`       |          4,221 |      4,306 |
+| fix(snapshot): run a getter that read nothing once per snapshot                                                  | `.`             |          5,363 |      5,471 |
+| fix(snapshot): run a getter that read nothing once per snapshot                                                  | `./utils`       |          4,222 |      4,307 |
 
 ## Changes to the tooling
 

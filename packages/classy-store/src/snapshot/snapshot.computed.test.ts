@@ -954,3 +954,70 @@ describe('computed getters — an own getter redefined through the store, on sna
     expect(snapshot(store).copy).toBe(first);
   });
 });
+
+describe('computed getters — a getter that reads nothing while it runs, on snapshots', () => {
+  class Box {
+    n = 1;
+    list = [1];
+
+    get self() {
+      return this;
+    }
+
+    get reader() {
+      return () => this.n;
+    }
+
+    get copy() {
+      return [...this.list];
+    }
+  }
+
+  it('gives a getter that returns `this` the snapshot it is read on', () => {
+    const store = createClassyStore(new Box());
+    const first = snapshot(store);
+    expect(first.self).toBe(first);
+
+    store.n = 2;
+
+    const second = snapshot(store);
+    expect(second.self).toBe(second);
+    expect(second.self.n).toBe(2);
+    expect(first.self).toBe(first);
+  });
+
+  it('gives a getter that returns a function closing over `this` a function of the snapshot it is read on', () => {
+    const store = createClassyStore(new Box());
+    const first = snapshot(store).reader;
+
+    store.n = 2;
+
+    const second = snapshot(store).reader;
+    expect(second).not.toBe(first);
+    expect(second()).toBe(2);
+    expect(first()).toBe(1);
+  });
+
+  it('gives that function the new state also when it was called before the write', () => {
+    const store = createClassyStore(new Box());
+    expect(snapshot(store).reader()).toBe(1);
+
+    store.n = 2;
+
+    expect(snapshot(store).reader()).toBe(2);
+  });
+
+  it('runs once per snapshot, and keeps the result of a getter that reads a field while the field is unchanged', () => {
+    const store = createClassyStore(new Box());
+    const first = snapshot(store);
+    expect(first.reader).toBe(first.reader);
+    const copy = first.copy;
+
+    store.n = 2;
+
+    const second = snapshot(store);
+    expect(second.reader).toBe(second.reader);
+    expect(second.reader).not.toBe(first.reader);
+    expect(second.copy).toBe(copy);
+  });
+});

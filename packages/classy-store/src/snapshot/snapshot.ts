@@ -344,7 +344,12 @@ function evaluateSnapshotGetter(
       // Compute fresh with dep tracking.
       const computation = computeWithTracking(currentSnap, internal, getterFn);
       result = computation.result;
-      memoMap.set(key, {getter: getterFn, deps: computation.deps, result});
+      // A run that read nothing, such as one that returns `this` or a
+      // function closing over it, has nothing to check its result by on a
+      // later snapshot: it runs once per snapshot.
+      if (computation.deps.length) {
+        memoMap.set(key, {getter: getterFn, deps: computation.deps, result});
+      }
     }
   } finally {
     runningGetters.pop();
