@@ -928,14 +928,15 @@ function createNode(target: object, pending?: StoreInternal[]): StoreInternal {
       // a store, or the value of a read-only property. The object itself is
       // never changed.
       if (typeof value === 'function') {
+        // A later replacement of the field, or an own field that shadows an
+        // inherited function, must reach a getter that called it.
+        if (trackerStack.length) recordDep(internal, prop, value, -1);
         if (holder === null) {
           if (prop !== 'constructor') {
             methods ??= new WeakMap();
             return methodOf(methods, value, proxy, prop);
           }
         } else if (!Array.isArray(_target)) {
-          // A later replacement of the field must reach a getter that calls it.
-          if (trackerStack.length) recordDep(internal, prop, value, -1);
           // The short path: a method already handed out, while no property can
           // have become read-only through the store or by a freeze since. A
           // freeze of the raw object is told by `isFrozen`, which V8 answers

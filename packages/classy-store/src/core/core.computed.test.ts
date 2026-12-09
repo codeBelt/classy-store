@@ -810,6 +810,47 @@ describe('computed getters — one kind of dependency', () => {
     expect(runs).toBe(2);
   });
 
+  it('runs a getter that called a prototype method again once an own field shadows it, and only then', () => {
+    let runs = 0;
+    class Format {
+      n = 1;
+      other = 0;
+      fmt() {
+        return `A${this.n}`;
+      }
+      get label() {
+        runs++;
+        return this.fmt();
+      }
+    }
+    const store = createClassyStore(new Format());
+    expect(store.label).toBe('A1');
+
+    store.other = 1;
+    expect(store.label).toBe('A1');
+    expect(runs).toBe(1);
+
+    (store as {fmt: () => string}).fmt = function (this: Format) {
+      return `B${this.n}`;
+    };
+    expect(store.label).toBe('B1');
+    expect(runs).toBe(2);
+    expect(snapshot(store).label).toBe('B1');
+  });
+
+  it('hands out a prototype method outside a running getter as before', () => {
+    class Format {
+      n = 1;
+      fmt() {
+        return `A${this.n}`;
+      }
+    }
+    const store = createClassyStore(new Format());
+    const first = store.fmt;
+    expect(store.fmt).toBe(first);
+    expect(store.fmt()).toBe('A1');
+  });
+
   it('keeps an outer getter memoized after an unrelated write when the inner one returns a store node', () => {
     const runs = {first: 0, firstPrice: 0};
     class Model {
