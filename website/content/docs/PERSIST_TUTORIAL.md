@@ -101,6 +101,20 @@ For numeric property names, declare and select the key as a string so its transf
 can be found again during hydration. Ordinary JSON omits object fields containing
 `undefined` or functions and rejects `BigInt` and cyclic structures.
 
+A field that holds an object or an array is restored into it, in place. The
+field ends with the stored data: a key the record lacks is deleted, and one it
+has is written or added. But the object stays the object the store held, of
+the same class, with its methods, the functions held in its fields, and its
+accessors. So a nested store, such as a `ClassyStore` subclass held in a
+field, keeps its methods after a reload, and code that holds it holds the
+restored store. The restore goes down the same way while the stored value and
+the store hold an object, or an array, at the same key or index, and unchanged
+rows keep their identity. Elsewhere the value is written as a copy: a row past
+the end of a list, a field the store holds as `null` or as another kind of
+value, and an object that is frozen or sealed and would refuse one of the
+writes. A value that a transform's `deserialize` returns and that is not a
+plain object or array, such as a `Date`, is written as it is.
+
 ### Why getters are excluded
 
 Class getters like `get remaining()` are derived values. Their memoized results are invalidated when the data they depend on changes. Persisting a getter result would be redundant and risks restoring a stale value that contradicts the underlying data.
@@ -285,7 +299,7 @@ data and save it, as the logout example does above.
 An event whose value has already been replaced in its storage area is ignored.
 This prevents a delayed event from rolling a newer local save back in the UI.
 Accepted remote updates cancel pending debounced auto-saves and do not write
-the restored state back to storage. A restore is all or nothing: it copies every value first, writes them in one transaction, and rolls back if the result cannot be snapshotted, as with a record nested too deep for the engine; such a record is reported as `'parse'` with `persist-invalid`, and the next save replaces it. A nested `__proto__` key is dropped. A synchronous subscriber is told once, after the whole record is in; an edit it makes then is saved. This applies to initial hydration, manual `rehydrate()`, and accepted storage events.
+the restored state back to storage. A restore is all or nothing: it copies every value first, writes them in one transaction, and rolls back every write, in place ones included, if the result cannot be snapshotted, as with a record nested too deep for the engine; such a record is reported as `'parse'` with `persist-invalid`, and the next save replaces it. A nested `__proto__` key is dropped. A synchronous subscriber is told once, after the whole record is in; an edit it makes then is saved. This applies to initial hydration, manual `rehydrate()`, and accepted storage events.
 
 ### Overlapping async operations
 

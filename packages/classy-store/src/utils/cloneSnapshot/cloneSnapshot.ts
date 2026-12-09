@@ -156,13 +156,15 @@ function canRestoreInPlace(
  * plain object into a live object, an array into a live array (R2). Either is
  * checked first, and one that would refuse the restore is copied instead. An
  * object entered already in this restore, through a cycle or a second
- * reference, comes back as it is.
+ * reference, comes back as it is. Each write is noted in `log`, if there is
+ * one, so that `undoWrites` can take the restore back.
  */
-function restoreInPlace(
+export function restoreInPlace(
   state: unknown,
   current: unknown,
   clones: WeakMap<object, object>,
   fromOutside: boolean,
+  log?: unknown[],
 ): object | undefined {
   // A store proxy is the one value `unwrap` changes. `snapshotNode` answers
   // `undefined` for a value that is not an object.
@@ -178,7 +180,7 @@ function restoreInPlace(
   // Entered already, or unchanged since it was recorded: nothing to write.
   if (clones.has(live) || snapshot(live) === state) return live;
   if (!canRestoreInPlace(live, state as object, fromOutside, false)) return;
-  restoreInto(live, state as object, clones, fromOutside, false);
+  restoreInto(live, state as object, clones, fromOutside, false, log);
   return live;
 }
 
@@ -192,11 +194,46 @@ function restoreValue(
   current: unknown,
   clones: WeakMap<object, object>,
   fromOutside: boolean,
+  log?: unknown[],
 ): unknown {
   return (
-    restoreInPlace(state, current, clones, fromOutside) ??
+    restoreInPlace(state, current, clones, fromOutside, log) ??
     cloneSnapshotValue(state, clones, fromOutside)
   );
+}
+
+/**
+ * Write `value` at `key` of `target`, or delete the key when `remove` is set,
+ * noting first in `log`, if there is one, what the key held: the target, the
+ * key, whether it was an own key, and its value.
+ */
+export function put(
+  target: object,
+  key: PropertyKey,
+  value: unknown,
+  log?: unknown[],
+  remove?: boolean,
+): void {
+  const object = target as Record<PropertyKey, unknown>;
+  log?.push(object, key, Object.hasOwn(object, key), object[key]);
+  if (remove) delete object[key];
+  else object[key] = value;
+}
+
+/**
+ * Undo the writes noted in `log`, the last one first, so that every key holds
+ * again what it held before. No snapshot is taken, so a store left too deep to
+ * snapshot is taken back too.
+ */
+export function undoWrites(log: unknown[]): void {
+  for (let at = log.length - 4; at >= 0; at -= 4)
+    put(
+      log[at] as object,
+      log[at + 1] as PropertyKey,
+      log[at + 3],
+      undefined,
+      !log[at + 2],
+    );
 }
 
 /** Write into `live` what differs from `state`, entering `live` once. */
@@ -206,16 +243,23 @@ function restoreInto(
   clones: WeakMap<object, object>,
   fromOutside: boolean,
   addsNone: boolean,
+  log?: unknown[],
 ): void {
   // A second visit of this state, or of `live`, in the same restore returns
   // `live`.
   clones.set(state, live).set(live, live);
   if (Array.isArray(state)) {
     const list = live as unknown[];
+    // Undone last: the length the list had, after every element is back.
+    log?.push(list, 'length', true, list.length);
     for (let i = 0; i < state.length; i++) {
-      const value = restoreValue(state[i], list[i], clones, fromOutside);
-      if (!Object.is(list[i], value)) list[i] = value;
+      const value = restoreValue(state[i], list[i], clones, fromOutside, log);
+      if (!Object.is(list[i], value)) put(list, i, value, log);
     }
+    // The elements a shorter length removes.
+    if (log)
+      for (let i = state.length; i < list.length; i++)
+        log.push(list, i, Object.hasOwn(list, i), list[i]);
     if (list.length !== state.length) list.length = state.length;
     return;
   }
@@ -225,7 +269,7 @@ function restoreInto(
   // A field added after this state was taken did not exist in it.
   for (const key of Object.keys(current)) {
     if (!holds(recorded, key, fromOutside) && isDataKey(live, key, fromOutside))
-      delete target[key];
+      put(target, key, undefined, log, true);
   }
   for (const key of Object.keys(recorded)) {
     const has = Object.hasOwn(current, key);
@@ -238,8 +282,14 @@ function restoreInto(
     // An untouched branch still has this exact snapshot. Leaving it alone
     // keeps its identity, so selectors reading it stay quiet.
     if (has && Object.is(current[key], recorded[key])) continue;
-    const value = restoreValue(recorded[key], target[key], clones, fromOutside);
-    if (!has || !Object.is(target[key], value)) target[key] = value;
+    const value = restoreValue(
+      recorded[key],
+      target[key],
+      clones,
+      fromOutside,
+      log,
+    );
+    if (!has || !Object.is(target[key], value)) put(target, key, value, log);
   }
 }
 

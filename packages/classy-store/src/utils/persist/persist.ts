@@ -5,7 +5,12 @@ import {
   snapshot,
   subscribe,
 } from '../../storeRuntime';
-import {cloneSnapshotValue} from '../cloneSnapshot/cloneSnapshot';
+import {
+  cloneSnapshotValue,
+  put,
+  restoreInPlace,
+  undoWrites,
+} from '../cloneSnapshot/cloneSnapshot';
 import {
   findGetterDescriptor,
   findPropertyDescriptor,
@@ -427,12 +432,25 @@ export function persist<T extends object>(
     }
     const target = proxyStore as Record<string, unknown>;
     const before = getVersion(proxyStore);
-    let written = 0;
+    // What each write replaced, so that a restore that fails is taken back.
+    const log: unknown[] = [];
     // One transaction: a synchronous subscriber hears the restore once.
     batch(() => {
       try {
-        for (; written < keys.length; written++)
-          target[keys[written]] = values[written];
+        // A plain object or array goes into the live container of the same
+        // kind, in place, as a state from outside (R6): the field ends with
+        // the data of the copy, and keeps its object, class, function fields
+        // and accessors. Anything else is written as the copy.
+        const clones = new WeakMap<object, object>();
+        keys.forEach((key, at) => {
+          put(
+            target,
+            key,
+            restoreInPlace(values[at], target[key], clones, true, log) ??
+              values[at],
+            log,
+          );
+        });
         // A record the store holds and cannot snapshot would break every
         // read and every save, so it is checked here, inside the restore.
         snapshot(proxyStore);
@@ -440,12 +458,9 @@ export function persist<T extends object>(
         // `migrate`, a transform or `merge` is.
         skipAutoSaveVersion = getVersion(proxyStore) - before + startVersion;
       } catch {
-        // No release can restore this record: put the fields back.
-        for (const key of keys.slice(0, written)) {
-          if (Object.hasOwn(live, key))
-            target[key] = cloneSnapshotValue(live[key], new WeakMap());
-          else delete target[key];
-        }
+        // No release can restore this record: every key gets back what it
+        // held, an object restored in place included.
+        undoWrites(log);
         skipAutoSaveVersion = getVersion(proxyStore);
         invalid();
       }

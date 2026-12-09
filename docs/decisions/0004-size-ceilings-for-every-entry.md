@@ -303,6 +303,7 @@ so the first column of both tables holds the commit's subject.
 | feat(angular): build the snapshot at the read, update in untracked(), take an injector, check the context itself | `./angular`     |            349 |        356 |
 | feat(snapshot): report a lost write once, in development only                                                    | `.`             |          5,321 |      5,428 |
 | fix(snapshot): mark a store as checked in every build, so production reads the environment once per task (R1)    | `.`             |          5,341 |      5,448 |
+| fix(persist): restore a stored object or array into the live container, in place                                 | `./utils`       |          4,177 |      4,261 |
 
 ## Changes to the tooling
 

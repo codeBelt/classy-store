@@ -61,5 +61,14 @@
     "replacement": "true",
     "occurrence": 1,
     "reason": "No effect: an own key that already holds the value (a primitive, the raw object behind a live proxy, or the function behind a method read through the store) is left alone by the store's set trap, which returns without writing or notifying."
+  },
+  {
+    "file": "src/utils/cloneSnapshot/cloneSnapshot.ts",
+    "scope": "restoreInto",
+    "mutator": "EqualityOperator",
+    "original": "i < list.length",
+    "replacement": "i <= list.length",
+    "occurrence": 1,
+    "reason": "No effect: the extra entry notes the index at the list's length, which is not an own key. Undoing it deletes that missing key, which changes nothing (decision 8), and the entry for the length, undone last, sets the length the list had."
   }
 ]
