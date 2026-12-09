@@ -765,14 +765,16 @@ function isReadOnly(descriptor: PropertyDescriptor | undefined): boolean {
 }
 
 /**
- * The raw object behind a store proxy; any other value as it is. A store made
- * from a function stays its proxy: a function is handed out as it is.
+ * What a definition stores, as a write does: the snapshot behind a React
+ * tracking proxy, the raw object behind a store proxy, and any other value as
+ * it is. A store made from a function stays its proxy: a function is handed
+ * out as it is.
  */
 function rawOf(value: unknown): unknown {
+  if (typeof value !== 'object') return value;
   // `WeakMap.get` answers `undefined` for `null`.
-  return typeof value === 'object'
-    ? (internalsMap.get(value as object)?.target ?? value)
-    : value;
+  const object = trackedSnapshots.get(value as object) ?? value;
+  return internalsMap.get(object as object)?.target ?? object;
 }
 
 /**

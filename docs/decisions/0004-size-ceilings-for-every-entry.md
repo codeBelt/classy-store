@@ -312,6 +312,7 @@ so the first column of both tables holds the commit's subject.
 | fix(snapshot): run a getter that read nothing once per snapshot                                                  | `.`             |          5,363 |      5,471 |
 | fix(snapshot): run a getter that read nothing once per snapshot                                                  | `./utils`       |          4,222 |      4,307 |
 | fix(snapshot): run a snapshot getter that read a live store once per snapshot                                    | `.`             |          5,388 |      5,496 |
+| fix(core): store the snapshot behind a tracking proxy given to a definition                                      | `./utils`       |          4,231 |      4,316 |
 
 ## Changes to the tooling
 

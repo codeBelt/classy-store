@@ -71,6 +71,25 @@ describe('snapshots kept in a store', () => {
     store.selected = tracked.classes[0];
     expect(store.selected).toBe(snap.classes[0]);
   });
+
+  test('a tracked read defined into a store is stored as its snapshot, as an assignment stores it', () => {
+    const store = createClassyStore({
+      plain: [{id: 1, done: false}] as Todo[],
+      selected: null as unknown,
+    });
+    const snap = snapshot(store);
+    const tracked = createProxy(snap, new WeakMap(), new TrackedProxyCache());
+
+    Object.defineProperty(store, 'selected', {
+      value: tracked.plain[0],
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+    expect(store.selected).toBe(snap.plain[0]);
+    expect(Object.isFrozen(store.selected)).toBe(true);
+    expect(snapshot(store).selected).toBe(snap.plain[0]);
+  });
 });
 
 describe('identity helpers', () => {
