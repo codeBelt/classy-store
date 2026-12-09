@@ -5,8 +5,13 @@ import {
   originalSnapshotPrototype,
   snapshot,
   snapshotNode,
+  unwrap,
 } from '../../storeRuntime';
-import {canProxy, findPropertyDescriptor} from '../internal/internal';
+import {
+  canProxy,
+  findPropertyDescriptor,
+  isPlainObject,
+} from '../internal/internal';
 
 /**
  * Restore proxyable snapshot data as mutable objects, preserving prototypes.
@@ -97,6 +102,7 @@ function canRestoreInPlace(
   live: object,
   state: object,
   fromOutside: boolean,
+  addsNone: boolean,
 ): boolean {
   const refuses = (key: string | number, write: boolean): boolean => {
     const descriptor = Object.getOwnPropertyDescriptor(live, key);
@@ -130,7 +136,7 @@ function canRestoreInPlace(
   for (const key of Object.keys(recorded)) {
     const has = Object.hasOwn(current, key);
     if (
-      (fromOutside && !has) ||
+      (addsNone && !has) ||
       !holds(recorded, key, fromOutside) ||
       !isDataKey(live, key, fromOutside)
     )
@@ -142,29 +148,55 @@ function canRestoreInPlace(
 }
 
 /**
- * A recorded value as it goes back into the store. The snapshot of an object
- * that is still live puts back that object, restored in place, wherever else
- * it now sits; anything else, and an object that would refuse the restore, is
- * replaced with a mutable copy.
+ * The live object that a value of `state` is restored into in place, or
+ * `undefined` when the value is to be copied. `current` is what the store
+ * holds at the same key or index. A recorded value puts back the object its
+ * snapshot was taken from, wherever that now sits (decision 30). A value from
+ * outside goes into `current` while both are containers of the same kind: a
+ * plain object into a live object, an array into a live array (R2). Either is
+ * checked first, and one that would refuse the restore is copied instead. An
+ * object entered already in this restore, through a cycle or a second
+ * reference, comes back as it is.
+ */
+function restoreInPlace(
+  state: unknown,
+  current: unknown,
+  clones: WeakMap<object, object>,
+  fromOutside: boolean,
+): object | undefined {
+  // A store proxy is the one value `unwrap` changes. `snapshotNode` answers
+  // `undefined` for a value that is not an object.
+  const live = fromOutside
+    ? ((current !== unwrap(current) &&
+        (Array.isArray(state)
+          ? Array.isArray(current)
+          : isPlainObject(state) && !Array.isArray(current)) &&
+        current) as object | false)
+    : snapshotNode(state as object)?.proxy;
+  // A state met before in this restore: the copy path finds it in the map.
+  if (!live || clones.has(state as object)) return undefined;
+  // Entered already, or unchanged since it was recorded: nothing to write.
+  if (clones.has(live) || snapshot(live) === state) return live;
+  if (!canRestoreInPlace(live, state as object, fromOutside, false)) return;
+  restoreInto(live, state as object, clones, fromOutside, false);
+  return live;
+}
+
+/**
+ * A value of `state` as it goes back into the store: restored in place, or
+ * else a mutable copy. A copy of a state from outside has no own `__proto__`
+ * key at any depth.
  */
 function restoreValue(
   state: unknown,
+  current: unknown,
   clones: WeakMap<object, object>,
   fromOutside: boolean,
 ): unknown {
-  // `snapshotNode` answers `undefined` for a value that is not an object.
-  const live = snapshotNode(state as object)?.proxy;
-  // Entered already in this restore, through a cycle or a second reference:
-  // the copy path finds it in the map. A copy of a state from outside has no
-  // own `__proto__` key at any depth.
-  if (!live || clones.has(state as object))
-    return cloneSnapshotValue(state, clones, fromOutside);
-  // Unchanged since it was recorded: nothing below it to write.
-  if (snapshot(live) === state) return live;
-  if (!canRestoreInPlace(live, state as object, false))
-    return cloneSnapshotValue(state, clones);
-  restoreInto(live, state as object, clones, false);
-  return live;
+  return (
+    restoreInPlace(state, current, clones, fromOutside) ??
+    cloneSnapshotValue(state, clones, fromOutside)
+  );
 }
 
 /** Write into `live` what differs from `state`, entering `live` once. */
@@ -173,13 +205,15 @@ function restoreInto(
   state: object,
   clones: WeakMap<object, object>,
   fromOutside: boolean,
+  addsNone: boolean,
 ): void {
-  // A second visit of this state in the same restore returns `live`.
-  clones.set(state, live);
+  // A second visit of this state, or of `live`, in the same restore returns
+  // `live`.
+  clones.set(state, live).set(live, live);
   if (Array.isArray(state)) {
     const list = live as unknown[];
     for (let i = 0; i < state.length; i++) {
-      const value = restoreValue(state[i], clones, fromOutside);
+      const value = restoreValue(state[i], list[i], clones, fromOutside);
       if (!Object.is(list[i], value)) list[i] = value;
     }
     if (list.length !== state.length) list.length = state.length;
@@ -196,7 +230,7 @@ function restoreInto(
   for (const key of Object.keys(recorded)) {
     const has = Object.hasOwn(current, key);
     if (
-      (fromOutside && !has) ||
+      (addsNone && !has) ||
       !holds(recorded, key, fromOutside) ||
       !isDataKey(live, key, fromOutside)
     )
@@ -204,7 +238,7 @@ function restoreInto(
     // An untouched branch still has this exact snapshot. Leaving it alone
     // keeps its identity, so selectors reading it stay quiet.
     if (has && Object.is(current[key], recorded[key])) continue;
-    const value = restoreValue(recorded[key], clones, fromOutside);
+    const value = restoreValue(recorded[key], target[key], clones, fromOutside);
     if (!has || !Object.is(target[key], value)) target[key] = value;
   }
 }
@@ -213,16 +247,17 @@ function restoreInto(
  * Make the data fields of `store` match `state`, in one transaction, without
  * calling an accessor or touching a method of the prototype. Undo, redo and
  * a DevTools jump share it (decisions 27 and 30). It goes down while both
- * sides are containers and writes only what differs: a data field missing from `state`
- * is deleted, a branch that still holds the same snapshot is left alone, and
- * the snapshot of an object that is still live puts that object back,
- * restored in place. A field that holds the recorded root is restored as the
- * store (decision 44).
+ * sides are containers and writes only what differs: a data field missing
+ * from `state` is deleted, a branch that still holds the same snapshot is left
+ * alone, and the snapshot of an object that is still live puts that object
+ * back, restored in place. A field that holds the recorded root is restored as
+ * the store (decision 44).
  *
  * @param store - The store proxy to restore.
  * @param state - A snapshot the library recorded, or a state from outside it.
  * @param fromOutside - `state` came from outside the library, such as JSON
- *   the extension sent: it adds no field that the store does not have now.
+ *   the extension sent: it goes into the live containers at the same keys and
+ *   indexes, and adds no field to the root that the store does not have now.
  * @throws TypeError `restore-locked` when the store would refuse one of the
  *   writes, before anything is written.
  */
@@ -232,8 +267,8 @@ export function restoreState(
   fromOutside: boolean,
 ): void {
   // The root cannot be replaced by a copy, so it refuses as a whole.
-  if (!canRestoreInPlace(store, state, fromOutside))
+  if (!canRestoreInPlace(store, state, fromOutside, fromOutside))
     throw new TypeError(codedMessage('restore-locked'));
   const clones = new WeakMap<object, object>();
-  batch(() => restoreInto(store, state, clones, fromOutside));
+  batch(() => restoreInto(store, state, clones, fromOutside, fromOutside));
 }

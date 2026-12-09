@@ -1,12 +1,12 @@
 [
   {
     "file": "src/utils/cloneSnapshot/cloneSnapshot.ts",
-    "scope": "restoreValue",
+    "scope": "restoreInPlace",
     "mutator": "ConditionalExpression",
     "original": "snapshot(live) === state",
     "replacement": "false",
     "occurrence": 1,
-    "reason": "Performance only: an object whose snapshot is still the recorded one has nothing that differs, so the check finds no write to refuse and the restore in place writes nothing; only its mark in the map is new, and a second reference to it reaches the same live object either way. The check saves a check and a walk of every unchanged row (K1)."
+    "reason": "Performance only: for a state from outside the snapshot is never the state, and for a recorded one an object whose snapshot is still the recorded one has nothing that differs, so the check finds no write to refuse and the restore in place writes nothing; only its mark in the map is new, and a second reference to it reaches the same live object either way. The check saves a check and a walk of every unchanged row (K1)."
   },
   {
     "file": "src/utils/cloneSnapshot/cloneSnapshot.ts",

@@ -1,5 +1,6 @@
 import {afterEach, describe, expect, it, mock, spyOn} from 'bun:test';
 import {
+  ClassyStore,
   createClassyStore,
   getInternal,
   installedMethodHook,
@@ -1628,7 +1629,7 @@ describe('devtools: a jump restores a nested object in place', () => {
     expect(made[0].done).toBe(true);
   });
 
-  it('a jump by JSON restores rows as data, not as the stores that were made', () => {
+  it('a jump by JSON restores each row that is a store in place, and it keeps its class (R2, R8)', () => {
     const sent = fakeExtension();
     const made = ['a', 'b'].map((id) => createClassyStore(new Task(id)));
     const list = createClassyStore({rows: [...made]});
@@ -1641,9 +1642,9 @@ describe('devtools: a jump restores a nested object in place', () => {
     );
 
     expect(list.rows).toHaveLength(1);
-    expect(list.rows[0]).not.toBe(made[0]);
+    expect(list.rows[0]).toBe(made[0]);
     expect({...list.rows[0]}).toEqual({id: 'a', done: true});
-    expect(Object.getPrototypeOf(list.rows[0])).toBe(Object.prototype);
+    expect(list.rows[0]).toBeInstanceOf(Task);
   });
 
   it.each([
@@ -1798,5 +1799,299 @@ describe('devtools: a jump restores a nested object in place', () => {
     expect(store.title).toBe('b');
     expect(store.config.x).toBe(2);
     expect(seen).not.toHaveBeenCalled();
+  });
+});
+
+// ── A jump from outside goes down into the live containers (R2) ─────────────
+
+class Counter extends ClassyStore {
+  count = 0;
+  label = 'counter';
+  onDone = () => 'callback';
+  inc = () => {
+    this.count++;
+  };
+}
+
+describe('devtools: a jump by JSON goes down into the live containers', () => {
+  afterEach(() => {
+    deleteExtension();
+  });
+
+  it('keeps a nested ClassyStore with its arrow method and callback, and it stays the same store', () => {
+    const sent = fakeExtension();
+    const child = new Counter();
+    const store = createClassyStore({title: 'a', child});
+    connect(store, {actionsDenylist: 'x'});
+    const seen = mock(() => {});
+    subscribe(store, seen, {sync: true});
+
+    dispatch(
+      sent[0],
+      {type: 'JUMP_TO_STATE', actionId: 0},
+      {title: 'b', child: {count: 5, label: 'counter'}},
+    );
+
+    expect(store.title).toBe('b');
+    expect(store.child).toBe(child);
+    expect(store.child).toBeInstanceOf(Counter);
+    expect(store.child.count).toBe(5);
+    expect(store.child.onDone()).toBe('callback');
+    store.child.inc();
+    expect(child.count).toBe(6);
+    expect(seen).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the identity and the snapshot of an unchanged row, and writes a changed row in place', () => {
+    const sent = fakeExtension();
+    const store = createClassyStore({
+      rows: [
+        {id: 1, done: false},
+        {id: 2, done: false},
+      ],
+    });
+    connect(store);
+    const [first, second] = store.rows;
+    const firstSnapshot = snapshot(store).rows[0];
+    const keysWritten: string[] = [];
+    subscribe(
+      second,
+      () => {
+        keysWritten.push(JSON.stringify(snapshot(second)));
+      },
+      {sync: true},
+    );
+
+    dispatch(
+      sent[0],
+      {type: 'JUMP_TO_STATE', actionId: 40},
+      {
+        rows: [
+          {id: 1, done: false},
+          {id: 2, done: true},
+        ],
+      },
+    );
+
+    expect(store.rows[0]).toBe(first);
+    expect(snapshot(store).rows[0]).toBe(firstSnapshot);
+    expect(store.rows[1]).toBe(second);
+    expect(second.done).toBe(true);
+    expect(keysWritten).toEqual(['{"id":2,"done":true}']);
+  });
+
+  it('copies a row past the end of the live list, and shortens a list in place', () => {
+    const sent = fakeExtension();
+    const store = createClassyStore({rows: [{id: 1}], tags: ['a', 'b', 'c']});
+    connect(store);
+    const rows = store.rows;
+    const tags = store.tags;
+    const [first] = rows;
+
+    dispatch(
+      sent[0],
+      {type: 'JUMP_TO_STATE', actionId: 40},
+      {rows: [{id: 1}, {id: 2}], tags: ['a']},
+    );
+
+    expect(store.rows).toBe(rows);
+    expect(store.rows[0]).toBe(first);
+    expect({...store.rows[1]}).toEqual({id: 2});
+    expect(Object.getPrototypeOf(store.rows[1])).toBe(Object.prototype);
+    expect(store.tags).toBe(tags);
+    expect([...store.tags]).toEqual(['a']);
+  });
+
+  it('replaces a sealed nested object that would refuse the restore with a copy', () => {
+    const sent = fakeExtension();
+    const store = createClassyStore({
+      sealed: {a: 1} as Record<string, number>,
+      locked: {a: 1, fixed: 1} as Record<string, number>,
+    });
+    Object.seal(store.sealed);
+    Object.defineProperty(store.locked, 'fixed', {writable: false});
+    connect(store);
+    const {sealed, locked} = store;
+
+    dispatch(
+      sent[0],
+      {type: 'JUMP_TO_STATE', actionId: 40},
+      {sealed: {a: 2, added: 1}, locked: {a: 2, fixed: 2}},
+    );
+
+    expect(store.sealed).not.toBe(sealed);
+    expect({...store.sealed}).toEqual({a: 2, added: 1});
+    expect(Object.isSealed(store.sealed)).toBe(false);
+    expect(store.locked).not.toBe(locked);
+    expect({...store.locked}).toEqual({a: 2, fixed: 2});
+  });
+
+  it('restores a sealed nested object in place when no write it makes is refused', () => {
+    const sent = fakeExtension();
+    const store = createClassyStore({sealed: {a: 1, b: 1}});
+    Object.seal(store.sealed);
+    connect(store);
+    const {sealed} = store;
+
+    dispatch(
+      sent[0],
+      {type: 'JUMP_TO_STATE', actionId: 40},
+      {sealed: {a: 2, b: 1}},
+    );
+
+    expect(store.sealed).toBe(sealed);
+    expect({...sealed}).toEqual({a: 2, b: 1});
+  });
+
+  it('adds a field below the root, and none at the root', () => {
+    const sent = fakeExtension();
+    const store = createClassyStore({
+      nested: {a: 1} as Record<string, unknown>,
+    });
+    connect(store);
+    const {nested} = store;
+
+    dispatch(
+      sent[0],
+      {type: 'JUMP_TO_STATE', actionId: 40},
+      {nested: {a: 1, added: {deep: true}}, rootAdded: 1},
+    );
+
+    expect(store.nested).toBe(nested);
+    expect(nested.added).toEqual({deep: true});
+    expect(Object.keys(store)).toEqual(['nested']);
+  });
+
+  it('neither writes nor deletes a function field at any depth, and deletes a nested data field the state lacks', () => {
+    const sent = fakeExtension();
+    const callback = () => 'kept';
+    const store = createClassyStore({
+      nested: {n: 1, extra: 2, callback, other: callback} as Record<
+        string,
+        unknown
+      >,
+    });
+    connect(store);
+
+    dispatch(
+      sent[0],
+      {type: 'JUMP_TO_STATE', actionId: 40},
+      {nested: {n: 2, callback: 5}},
+    );
+
+    expect(Object.keys(store.nested)).toEqual(['n', 'callback', 'other']);
+    expect(store.nested.n).toBe(2);
+    expect((store.nested.callback as () => string)()).toBe('kept');
+    expect((store.nested.other as () => string)()).toBe('kept');
+  });
+
+  it('enters each live object once: a second reference gets it back as it is', () => {
+    const sent = fakeExtension();
+    const store = createClassyStore({
+      a: {n: 1} as {n: number; self?: unknown},
+      b: null as unknown,
+    });
+    store.b = store.a;
+    store.a.self = store;
+    connect(store);
+    const shared = store.a;
+
+    dispatch(
+      sent[0],
+      {type: 'JUMP_TO_STATE', actionId: 40},
+      {a: {n: 2, self: {a: {n: 9}}}, b: {n: 3}},
+    );
+
+    expect(store.a).toBe(shared);
+    expect(store.b).toBe(shared);
+    expect(shared.n).toBe(2);
+    expect(shared.self).toBe(store);
+  });
+
+  it('copies a value whose live field is not a container of the same kind', () => {
+    const sent = fakeExtension();
+    const store = createClassyStore({
+      list: [1, 2] as unknown,
+      object: {a: 1} as unknown,
+      empty: null as unknown,
+      frozen: Object.freeze({a: 1}) as unknown,
+    });
+    connect(store);
+    const {list, object} = store;
+
+    dispatch(
+      sent[0],
+      {type: 'JUMP_TO_STATE', actionId: 40},
+      {list: {a: 1}, object: [1], empty: {b: 1}, frozen: {a: 2}},
+    );
+
+    expect(store.list).not.toBe(list);
+    expect(store.list).toEqual({a: 1});
+    expect(store.object).not.toBe(object);
+    expect(store.object).toEqual([1]);
+    expect(store.empty).toEqual({b: 1});
+    expect(store.frozen).toEqual({a: 2});
+    expect(Object.isFrozen(store.frozen)).toBe(false);
+  });
+
+  it('IMPORT_STATE drops an own __proto__ key in place, on a nested object without a prototype', () => {
+    const sent = fakeExtension();
+    const bare = Object.assign(Object.create(null), {a: 1});
+    const store = createClassyStore({bare: bare as Record<string, unknown>});
+    connect(store);
+    const live = store.bare;
+
+    dispatch(sent[0], {
+      type: 'IMPORT_STATE',
+      nextLiftedState: {
+        computedStates: [
+          {state: JSON.parse('{"bare":{"a":2,"__proto__":{"x":1}}}')},
+        ],
+      },
+    });
+
+    expect(store.bare).toBe(live);
+    expect(Reflect.ownKeys(live)).toEqual(['a']);
+    expect(live.a).toBe(2);
+  });
+
+  it('does not count an own __proto__ key of the state as a key to add to an object that is not extensible', () => {
+    const sent = fakeExtension();
+    const bare = Object.assign(Object.create(null), {a: 1});
+    const store = createClassyStore({bare: bare as Record<string, unknown>});
+    Object.preventExtensions(store.bare);
+    connect(store);
+    const live = store.bare;
+
+    dispatch(sent[0], {
+      type: 'IMPORT_STATE',
+      nextLiftedState: {
+        computedStates: [
+          {state: JSON.parse('{"bare":{"a":2,"__proto__":{"x":1}}}')},
+        ],
+      },
+    });
+
+    expect(store.bare).toBe(live);
+    expect(live.a).toBe(2);
+  });
+
+  it('puts one object of the state met twice at both places, as the object the first place restored', () => {
+    const sent = fakeExtension();
+    const store = createClassyStore({a: {n: 1}, b: {n: 2}});
+    connect(store);
+    const {a} = store;
+    const shared = {n: 5};
+
+    // IMPORT_STATE hands the state over as it is, so it can hold one object
+    // twice; JSON cannot.
+    dispatch(sent[0], {
+      type: 'IMPORT_STATE',
+      nextLiftedState: {computedStates: [{state: {a: shared, b: shared}}]},
+    });
+
+    expect(store.a).toBe(a);
+    expect(store.b).toBe(a);
+    expect(a.n).toBe(5);
   });
 });
