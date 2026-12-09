@@ -1,7 +1,8 @@
 # Findings of the stage 4 reviews, and what was decided
 
 The independent review and the second comparison pass started from
-`258e69f`, the last refactor commit. Each finding is decided here like a
+`258e69f`, the last refactor commit. Their reports are
+`independent-review.md` and `comparison-pass.md` beside this file. Each finding is decided here like a
 stage 3 item: the decision, and why. A fix lands as its own commit, with
 its tests, and the commit names the finding (R1 to R8 for the independent
 review).
@@ -128,3 +129,90 @@ behaviour.
 **Decision: no change.** The guide says so. R2 narrows it: a class instance
 that is a store, and so a container in the store, is now entered in place
 and keeps its class.
+
+## The second comparison pass
+
+The pass compared the areas that stage 4 changed with MobX, Vue, Preact
+Signals, Solid 2, Valtio, Immer, Zustand, Legend-State and others, reading
+their published packages without running them. It found nothing undecided
+in snapshots (decisions 43 to 45) or the adapters (decisions 37 to 39), and
+that delivery matches MobX's bound and error handling. Its findings that
+need an answer, numbered by area:
+
+### C6.1. Defect: development-only code never runs in a browser development build
+
+The guard `typeof process !== 'undefined' && process.env.NODE_ENV !==
+'production'` is false in a browser: Vite, webpack 5 and Bun replace
+`process.env.NODE_ENV` but leave `typeof process`, and a browser has no
+`process`. So `devtools()` connects nothing by default in a Vite, webpack 5
+or Bun development build, where the DevTools guide says it is on, and the
+`lost-write` check never runs there.
+
+**Decision: fix.** The development-only form changes so that it runs where
+a bundler replaced `process.env.NODE_ENV` with anything but `'production'`,
+is dropped from a production bundle, and never throws where `process` is
+missing and nothing replaced it (where it counts as production, as now).
+The candidate is the inline read inside `try`/`catch` in place of the
+`typeof` test. The form is chosen by bundling it with the bundlers the
+repository installs (Bun, esbuild, Vite 8, Next.js) for development and for
+production, and a test that runs the development bundle without `process`
+keeps it. `devtools()`'s default and the `lost-write` check both take the
+new form. The floor rule of `CONSTRAINTS.md` names the new form, with a line
+in record 0036.
+
+**Why.** A default cannot change after 1.0, and a development check that
+runs in no browser build checks nothing. Decision 27 expected bundlers to
+turn it on; they do not.
+
+### C6.2. Gap: the panel's pause button does nothing
+
+**Decision: fix.** `devtools()` handles `PAUSE_RECORDING`: while the panel
+is paused, no entry is sent; jumps and the other messages still work.
+
+**Why.** A few bytes, and the button otherwise shows a state that is not
+true. Zustand handles it.
+
+### C6.4. Gap: what `pause()` in `withHistory` does to undo
+
+An edit made while paused is not an entry, so an undo past the entry it
+followed reverts it, and an `undo()` while paused discards it for good.
+
+**Decision: keep the behaviour, and document it.** `HISTORY_TUTORIAL.md`
+says what `pause()` does to undo and redo, and that a history scoped to a
+nested object, `withHistory(store.doc)`, keeps the rest of the store, such
+as UI state, out of it.
+
+**Why.** History is a stack of snapshots. Folding paused edits into the
+entry before them would keep them from the next undo only, not from older
+entries, which is not what a user who paused expects either. Scoping the
+history is the clear answer to state that must never be undone.
+
+### C5.1. Docs: the type comments of `version` and `migrate`
+
+They say `migrate` runs whenever the stored version differs, which is
+Zustand's rule. Decision 21: only for a lower version; a higher one is
+reported as `persist-newer` and not written over.
+
+**Decision: fix the comments**, which ship in the `.d.ts`.
+
+### C1.1, C4.2, C5.4, C6.3. Docs
+
+- **C1.1.** A getter that builds a new array or object returns a new one
+  whenever something it read changed, even when the result is equal, so
+  every reader renders again. The getters guide says so and names a
+  selector with `shallowEqual` for such a case. An `equals` option can be
+  added after 1.0 without breaking anyone.
+- **C4.2.** The reference says that each write in a generator method is a
+  write of its own, and names `batch()` for a step that makes several.
+- **C5.4.** The persist guide gains a short example of a transform that
+  leaves a secret nested field out of storage.
+- **C6.3.** The DevTools guide says that writes after the first `await` of
+  an `async` method are sent as `STORE_UPDATE`.
+
+**Decision: fix all four** in the docs.
+
+### C3.2. Note: a subscriber's error is logged as it was thrown
+
+**Decision: no change for 1.0.** The error is the caller's own, and the
+log shows it as thrown, as MobX does with a prefix. A prefix can be added
+later; the text of a log is not part of the API.
