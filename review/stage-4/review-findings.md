@@ -216,3 +216,110 @@ reported as `persist-newer` and not written over.
 **Decision: no change for 1.0.** The error is the caller's own, and the
 log shows it as thrown, as MobX does with a prefix. A prefix can be added
 later; the text of a log is not part of the API.
+
+## The second independent review
+
+The first reviewer left most of the library unread, so a second reviewer,
+who also took no part in the refactor, read the rest: the React, Angular,
+Solid and Svelte adapters, `collections.ts`, `ownership.ts`,
+`equality.ts`, `subscribe-key.ts`, the traps and getters of `core.ts`,
+the snapshot layer, spec sections 3 to 8 and the reference. Its report is
+`independent-review-2.md`. Every defect and gap was reproduced here with
+its probes.
+
+### S1. Defect: a `ClassyStore` getter that calls an arrow helper is stale on every later snapshot
+
+`get total() { return this.sum(); }` with `sum = () => …` in a class that
+extends `ClassyStore`: the arrow's `this` is the live store, so a snapshot
+getter computed through it reads live state, records only the field `sum`,
+and the result is reused on every later snapshot. React keeps rendering
+the first total.
+
+**Decision: fix.** A read through a live store made while a snapshot getter
+runs marks that computation, and a marked result is not reused on a later
+snapshot: each snapshot computes it once. The result is what the live store
+held when that snapshot's getter first ran, which for the snapshot a
+component reads is that snapshot's own state. The reference says so.
+
+**Why.** Arrow fields are what the base class is for, and every adapter
+reads snapshots. A snapshot getter cannot rebind an arrow's `this`, so
+exactness for an old snapshot read late is not reachable; correctness for
+the current one is.
+
+### S2. Defect: a snapshot getter whose result keeps `this` is reused on later snapshots
+
+A getter that read nothing while it ran recorded no dependency, so its
+result, such as `this` or a function closing over it, was reused on later
+snapshots and read the first one.
+
+**Decision: fix.** A snapshot getter's result is reused on a later snapshot
+only when its run recorded at least one read. A getter that read nothing
+runs once per snapshot.
+
+**Why.** The changeset and decision 43 say a getter that returns `this`
+answers as it does on the store. A getter that reads nothing costs nothing
+to run again.
+
+### S3. Defect: an own getter redefined through the store keeps its old result on snapshots
+
+**Decision: fix.** The snapshot memo of a getter is kept with the getter
+function it ran and reused only for the same function.
+
+**Why.** Spec 3.1 rule 13: a definition through the store updates
+snapshots. The live store already clears its cache.
+
+### S4. Defect: a live getter stays stale after an own field shadows a prototype method it called
+
+**Decision: fix.** While a live getter runs, a read of an inherited
+function is recorded, so an own field that later shadows it runs the getter
+again. Nothing changes outside a running getter.
+
+**Why.** Rule 24: a getter is right after anything it read through `this`
+changed. Its snapshot was already right, so the two disagreed.
+
+### S5. Gap: a definition with a React tracking proxy as its value keeps the tracking proxy
+
+**Decision: fix.** A definition unwraps a tracking proxy as an assignment
+does.
+
+**Why.** Rule 13 makes a definition a write; it must store what a write
+stores.
+
+### S6. Gap: a same-value write to a read-only property through the store is accepted
+
+**Decision: fix.** A write to a property the raw object would refuse is
+refused through the store too, also when the value is the same: it throws
+in strict code and `Reflect.set` returns `false`. The test of writability
+runs only on the no-change path, and only for a store that holds a
+read-only property.
+
+**Why.** Guarantees 8.3 and 8.4: a write the raw object refuses throws in
+strict code and makes `Reflect.set` return `false`.
+
+### S7. Gap: an array subclass is proxied whatever its marker, and its snapshot is a plain array
+
+**Decision: document and pin.** The reference says that an instance of a
+subclass of `Array` is stored and snapshotted as an array, whatever its
+`PROXYABLE` marker: its snapshot is a plain frozen array without its class.
+A test pins it.
+
+**Why.** Spec 3.1 rule 7 says an array carries its indices and `length`
+only. Changing it costs a branch in `canProxy` and the snapshot build for a
+rare case.
+
+### S8 and S9. Docs
+
+- **S8.** The tutorial's "Snapshots" section says a class snapshot
+  "preserves its prototype". Since decision 43 it is an instance of the
+  class whose prototype is derived; the sentence points to the section that
+  says so.
+- **S9.** The page of codes says `lost-write` reports a field that changed
+  or was added; a field deleted around the store is not reported.
+
+**Decision: fix both.**
+
+### S10. Note: `createClassyStore()` on a nested proxy marks that node as a store root
+
+**Decision: no change.** A node passed to `createClassyStore()` is treated
+as a store by its caller, so it is not suspended when it leaves its parent.
+The cost is memory while it is held, and no behaviour changes.
