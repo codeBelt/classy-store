@@ -475,13 +475,33 @@ commit. Its working results are in `review/stage-4/`.
 
 - Checkpoints 9 to 12 pass at `258e69f`, taken together:
   `review/stage-4/README.md` has their figures. That is the last refactor
-  commit. The independent review and the second comparison pass started
-  from it, each a helper in its own worktree under the briefs
-  `independent-review.md` and `comparison-pass.md`.
+  commit.
+- The reviews started from it: an independent review, the second
+  comparison pass, and a second independent review for what the first left
+  unread. Their reports and the decision on every finding are in
+  `review/stage-4/` (`review-findings.md`). They found real defects:
+  - R1, the lost-write guard read the environment on every cached snapshot
+    in production (203 ns on Node, against 15): landed at `6618d72`.
+  - R2 to R6, a JSON jump and a `persist` reload replaced a nested store by
+    a plain copy, a storage event acted before `rehydrate()`, a nested
+    `__proto__` key survived `IMPORT_STATE`, a failed first read was
+    silent: landed at `690c8ec` to `e8b73e3`. `./utils` adds 4,180 bytes,
+    budget 4,261, ceiling 4,350.
+  - C6.1, every development-only check (`lost-write`, the default of
+    `devtools()`) is off in a browser development build, because of the
+    `typeof process` test. A spike chose the replacement, the inline read
+    inside `try`/`catch`; its table is in `briefs/review-fix-c6.md`. Being
+    built with C6.2, the pause button of the DevTools panel.
+  - S1 to S7, four ways a getter result goes stale (an arrow helper in a
+    `ClassyStore` getter is the worst), a definition that keeps a tracking
+    proxy, a same-value write to a read-only property: being built.
+  - Docs findings: landed at `ad1e451` and `bf0337e`.
+- The scratch folder was cleared once during the reviews. Branches
+  survived; uncommitted work in the helpers' worktrees did not. Helpers
+  now commit as soon as a commit's checks pass.
 
-**Next:** decide the findings of the two reviews like stage 3 items and
-commit the approved fixes, then T-59, the validation matrix on the final
-commit, and the stage 4 report.
+**Next:** land S1 to S7 and C6.1 and C6.2, then T-59, the validation matrix
+on the final commit, and the stage 4 report.
 
 The throwaway worktrees of the step 7 fixers are in the scratchpad, on the
 branches `step7/fix-spec`, `step7/fix-records` and `step7/fix-tasks`, which
