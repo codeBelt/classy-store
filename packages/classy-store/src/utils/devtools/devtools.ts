@@ -238,12 +238,13 @@ export function devtools<T extends object>(
     }
   }
 
-  /** The JSON the extension sent, without a `__proto__` key at any depth. */
+  /**
+   * The JSON the extension sent. An own `__proto__` key it holds is dropped
+   * by the restore, at every depth, as for any state from outside.
+   */
   function parse(text: string | undefined): unknown {
     try {
-      return JSON.parse(text as string, (key, value) =>
-        key === '__proto__' ? undefined : value,
-      );
+      return JSON.parse(text as string);
     } catch {
       // A malformed state changes nothing.
       return undefined;

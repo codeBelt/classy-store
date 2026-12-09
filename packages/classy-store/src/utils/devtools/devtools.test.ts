@@ -1188,6 +1188,86 @@ describe('devtools: time travel', () => {
     dispatch(sent[0], {type: 'IMPORT_STATE'});
     expect(profile.name).toBe('a');
   });
+
+  // An own `__proto__` key reaches the restore from `IMPORT_STATE` as it is:
+  // that state is not parsed again. The restore drops it at every depth.
+  it.each([
+    [
+      'IMPORT_STATE',
+      (record: Parameters<typeof dispatch>[0], text: string) =>
+        dispatch(record, {
+          type: 'IMPORT_STATE',
+          nextLiftedState: {computedStates: [{state: JSON.parse(text)}]},
+        }),
+    ],
+    [
+      'a jump by JSON',
+      (record: Parameters<typeof dispatch>[0], text: string) =>
+        record.listener?.({
+          type: 'DISPATCH',
+          payload: {type: 'JUMP_TO_STATE', actionId: 40},
+          state: text,
+        }),
+    ],
+    [
+      'ROLLBACK',
+      (record: Parameters<typeof dispatch>[0], text: string) =>
+        record.listener?.({
+          type: 'DISPATCH',
+          payload: {type: 'ROLLBACK'},
+          state: text,
+        }),
+    ],
+  ])('%s keeps a nested own __proto__ key out of the store', (_, send) => {
+    const sent = fakeExtension();
+    const store = createClassyStore({
+      nested: {a: 1} as Record<string, unknown>,
+      empty: null as Record<string, unknown> | null,
+    });
+    connect(store);
+
+    send(
+      sent[0],
+      '{"nested":{"a":2,"inner":{"b":1,"__proto__":{"deep":1}},"__proto__":{"polluted":true}},"empty":{"__proto__":{"x":1},"c":1}}',
+    );
+
+    expect(store.nested.a).toBe(2);
+    expect(Object.keys(store.nested)).toEqual(['a', 'inner']);
+    expect(Object.hasOwn(store.nested, '__proto__')).toBe(false);
+    expect(Object.getPrototypeOf(store.nested)).toBe(Object.prototype);
+    const inner = store.nested.inner as Record<string, unknown>;
+    expect(Object.keys(inner)).toEqual(['b']);
+    expect(Object.hasOwn(inner, '__proto__')).toBe(false);
+    expect(Object.keys(store.empty as object)).toEqual(['c']);
+    expect(Object.hasOwn(store.empty as object, '__proto__')).toBe(false);
+    expect(JSON.stringify(snapshot(store))).toBe(
+      '{"nested":{"a":2,"inner":{"b":1}},"empty":{"c":1}}',
+    );
+  });
+
+  it('IMPORT_STATE treats an own __proto__ key of the state as absent, as the JSON of a jump does', () => {
+    const sent = fakeExtension();
+    const store = createClassyStore({count: 0} as Record<string, unknown>);
+    Object.defineProperty(store, '__proto__', {
+      value: 'data',
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+    connect(store);
+
+    dispatch(sent[0], {
+      type: 'IMPORT_STATE',
+      nextLiftedState: {
+        computedStates: [
+          {state: JSON.parse('{"count":1,"__proto__":{"x":1}}')},
+        ],
+      },
+    });
+
+    expect(store.count).toBe(1);
+    expect(Object.keys(store)).toEqual(['count']);
+  });
 });
 
 // ── The default of `enabled` (decision 27, the guard form of decision 36) ────

@@ -81,6 +81,13 @@ function isDataKey(store: object, key: string, fromOutside: boolean): boolean {
 }
 
 /**
+ * Whether `state` holds `key`. A state from outside never holds an own
+ * `__proto__` key: it is dropped at every depth, in place as in a copy.
+ */
+const holds = (state: object, key: string, fromOutside: boolean): boolean =>
+  Object.hasOwn(state, key) && !(fromOutside && key === '__proto__');
+
+/**
  * Whether `live` takes every write that restoring `state` into it makes: no
  * key to add when it is not extensible, no read-only key that differs, and no
  * key that cannot be deleted. It counts the writes the restore makes, so a
@@ -114,7 +121,7 @@ function canRestoreInPlace(
   const recorded = state as Record<string, unknown>;
   for (const key of Object.keys(current)) {
     if (
-      !Object.hasOwn(recorded, key) &&
+      !holds(recorded, key, fromOutside) &&
       isDataKey(live, key, fromOutside) &&
       refuses(key, false)
     )
@@ -122,7 +129,12 @@ function canRestoreInPlace(
   }
   for (const key of Object.keys(recorded)) {
     const has = Object.hasOwn(current, key);
-    if ((fromOutside && !has) || !isDataKey(live, key, fromOutside)) continue;
+    if (
+      (fromOutside && !has) ||
+      !holds(recorded, key, fromOutside) ||
+      !isDataKey(live, key, fromOutside)
+    )
+      continue;
     if (!(has && Object.is(current[key], recorded[key])) && refuses(key, true))
       return false;
   }
@@ -138,13 +150,15 @@ function canRestoreInPlace(
 function restoreValue(
   state: unknown,
   clones: WeakMap<object, object>,
+  fromOutside: boolean,
 ): unknown {
   // `snapshotNode` answers `undefined` for a value that is not an object.
   const live = snapshotNode(state as object)?.proxy;
   // Entered already in this restore, through a cycle or a second reference:
-  // the copy path finds it in the map.
+  // the copy path finds it in the map. A copy of a state from outside has no
+  // own `__proto__` key at any depth.
   if (!live || clones.has(state as object))
-    return cloneSnapshotValue(state, clones);
+    return cloneSnapshotValue(state, clones, fromOutside);
   // Unchanged since it was recorded: nothing below it to write.
   if (snapshot(live) === state) return live;
   if (!canRestoreInPlace(live, state as object, false))
@@ -165,7 +179,7 @@ function restoreInto(
   if (Array.isArray(state)) {
     const list = live as unknown[];
     for (let i = 0; i < state.length; i++) {
-      const value = restoreValue(state[i], clones);
+      const value = restoreValue(state[i], clones, fromOutside);
       if (!Object.is(list[i], value)) list[i] = value;
     }
     if (list.length !== state.length) list.length = state.length;
@@ -176,16 +190,21 @@ function restoreInto(
   const current = snapshot(live) as Record<string, unknown>;
   // A field added after this state was taken did not exist in it.
   for (const key of Object.keys(current)) {
-    if (!Object.hasOwn(recorded, key) && isDataKey(live, key, fromOutside))
+    if (!holds(recorded, key, fromOutside) && isDataKey(live, key, fromOutside))
       delete target[key];
   }
   for (const key of Object.keys(recorded)) {
     const has = Object.hasOwn(current, key);
-    if ((fromOutside && !has) || !isDataKey(live, key, fromOutside)) continue;
+    if (
+      (fromOutside && !has) ||
+      !holds(recorded, key, fromOutside) ||
+      !isDataKey(live, key, fromOutside)
+    )
+      continue;
     // An untouched branch still has this exact snapshot. Leaving it alone
     // keeps its identity, so selectors reading it stay quiet.
     if (has && Object.is(current[key], recorded[key])) continue;
-    const value = restoreValue(recorded[key], clones);
+    const value = restoreValue(recorded[key], clones, fromOutside);
     if (!has || !Object.is(target[key], value)) target[key] = value;
   }
 }

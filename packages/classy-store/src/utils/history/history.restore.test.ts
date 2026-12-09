@@ -6,6 +6,26 @@ import {withHistory} from './history';
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 describe('withHistory() — restoring state', () => {
+  it('undo keeps an own __proto__ data key of the store: only a state from outside drops it', async () => {
+    const store = createClassyStore({count: 0} as Record<string, unknown>);
+    Object.defineProperty(store, '__proto__', {
+      value: 'data',
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+    const history = withHistory(store);
+    store.count = 1;
+    await flush();
+
+    history.undo();
+
+    expect(store.count).toBe(0);
+    expect(Object.getOwnPropertyDescriptor(store, '__proto__')?.value).toBe(
+      'data',
+    );
+  });
+
   it('undo removes a top-level field that was added after the entry', async () => {
     const store = createClassyStore({} as Record<string, number>);
     const history = withHistory(store);
