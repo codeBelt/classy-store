@@ -12,7 +12,7 @@ import {
 } from '../core/core';
 import type {StoreInternal} from '../core/ownership';
 import type {Snapshot} from '../types';
-import {mapOwnArrayElements} from '../utils/internal/internal';
+import {isPlainObject, mapOwnArrayElements} from '../utils/internal/internal';
 
 // The one global of Node read here, typed locally: a program without Node's
 // types compiles this file too.
@@ -269,8 +269,37 @@ function computeWithTracking(
     // nothing does.
     if (leaveSnapshotGetter()) deps.length = 0;
   }
+  // So does a result that can read `this` after the getter returned.
+  if (readsLater(result, tracked)) deps.length = 0;
   // A getter that returns `this` returns the snapshot, not the tracker.
   return {deps, result: result === tracked ? snap : result};
+}
+
+/**
+ * Whether a getter's result can read `this` after the getter has returned: it
+ * is a function or `this`, or an object or array that holds one, or an
+ * accessor, at any depth. What it will read is not known, so no later snapshot
+ * can check it. A part of a snapshot holds data of its own.
+ */
+function readsLater(
+  result: unknown,
+  tracked: object,
+  seen = new Set<unknown>(),
+): boolean {
+  if (typeof result === 'function' || result === tracked) return true;
+  const isList = Array.isArray(result);
+  if (
+    !(isList || isPlainObject(result)) ||
+    snapshotNode(result) ||
+    seen.has(result)
+  )
+    return false;
+  seen.add(result);
+  return isList
+    ? result.some((value) => readsLater(value, tracked, seen))
+    : Object.values(Object.getOwnPropertyDescriptors(result)).some(
+        ({get, value}) => get || readsLater(value, tracked, seen),
+      );
 }
 
 /**

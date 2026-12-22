@@ -40,9 +40,11 @@ type SnapshotLeaf =
 
 /**
  * Recursively converts an object type to a deeply readonly version.
- * Leaf types (primitives, Date, Map, etc.) pass through unchanged. The mapped
- * type keeps an array an array and a tuple a tuple. A reactive collection, or
- * a subclass of one, becomes its snapshot type, which has no mutators.
+ * Leaf types (primitives, Date, Map, etc.) pass through unchanged. An array
+ * becomes a readonly array, written out so that the snapshot of a type that
+ * holds arrays of itself, such as a JSON value, can be resolved. A tuple
+ * becomes a readonly tuple. A reactive collection, or a subclass of one,
+ * becomes its snapshot type, which has no mutators.
  */
 export type Snapshot<T> = T extends SnapshotLeaf
   ? T
@@ -50,9 +52,13 @@ export type Snapshot<T> = T extends SnapshotLeaf
     ? ReactiveMapSnapshot<K, V>
     : T extends ReactiveSet<infer V>
       ? ReactiveSetSnapshot<V>
-      : T extends object
-        ? {readonly [K in keyof T]: Snapshot<T[K]>}
-        : T;
+      : T extends readonly unknown[]
+        ? T[number][] extends T
+          ? readonly Snapshot<T[number]>[]
+          : {readonly [K in keyof T]: Snapshot<T[K]>}
+        : T extends object
+          ? {readonly [K in keyof T]: Snapshot<T[K]>}
+          : T;
 
 /** Options that control how store subscribers are notified. */
 export type SubscribeOptions = {

@@ -328,6 +328,27 @@ describe('reactiveMap() — edge cases', () => {
     expect(m.delete('missing')).toBe(false);
   });
 
+  test('forEach calls back for every member it started with, also when the callback removes one', () => {
+    const store = createClassyStore({
+      map: reactiveMap([1, 2, 3, 4].map((n) => [n, n] as [number, number])),
+      set: reactiveSet([1, 2, 3, 4]),
+    });
+    const seen: number[] = [];
+    store.map.forEach((_value, key, map) => {
+      seen.push(key);
+      map.delete(key);
+    });
+    store.set.forEach((value, _key, set) => {
+      seen.push(value);
+      set.delete(value);
+      // A member added meanwhile is not visited, as with the iterators.
+      if (value === 4) set.add(5);
+    });
+    expect(seen).toEqual([1, 2, 3, 4, 1, 2, 3, 4]);
+    expect(store.map.size).toBe(0);
+    expect([...store.set]).toEqual([5]);
+  });
+
   test('forEach receives the map as third argument', () => {
     const m = reactiveMap([['a', 1]] as [string, number][]);
     m.forEach((_v, _k, map) => {

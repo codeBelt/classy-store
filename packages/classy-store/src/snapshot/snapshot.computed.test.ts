@@ -1022,6 +1022,111 @@ describe('computed getters — a getter that reads nothing while it runs, on sna
   });
 });
 
+describe('computed getters — a getter that reads something, and whose result reads `this` later', () => {
+  type Row = {id: string};
+  class Table {
+    rows: Row[] = [];
+    multi = false;
+    selectedId = 'a';
+    other = 0;
+
+    get isSelected() {
+      const {multi} = this;
+      return (row: Row) => !multi && this.selectedId === row.id;
+    }
+    get selected() {
+      return this.rows.filter(this.isSelected).map((row) => row.id);
+    }
+    get tools() {
+      return {multi: this.multi, list: [{selected: () => this.selectedId}]};
+    }
+    get view() {
+      return {multi: this.multi, table: this};
+    }
+    get me(): Table | null {
+      return this.multi ? null : this;
+    }
+    get lazy() {
+      const {multi} = this;
+      const table = this;
+      return {
+        multi,
+        get id() {
+          return table.selectedId;
+        },
+      };
+    }
+    get byId() {
+      return {rows: this.rows, first: this.rows[0], ids: ['x'], at: null};
+    }
+    get loop() {
+      const result: {multi: boolean; self?: unknown} = {multi: this.multi};
+      result.self = result;
+      return result;
+    }
+  }
+
+  it('a function that was not called before the write reads the snapshot it is taken of', () => {
+    const store = createClassyStore(new Table());
+    expect(snapshot(store).selected).toEqual([]);
+
+    store.selectedId = 'b';
+    store.rows = [{id: 'a'}, {id: 'b'}];
+
+    const snap = snapshot(store);
+    expect(snap.selected).toEqual(['b']);
+    expect(snap.selected).toEqual([...store.selected]);
+  });
+
+  it('so does an object that holds a function, an accessor or `this`, at any depth', () => {
+    const store = createClassyStore(new Table());
+    const first = snapshot(store);
+    first.tools;
+    first.view;
+    first.lazy;
+    expect(first.me).toBe(first);
+
+    store.selectedId = 'b';
+
+    const second = snapshot(store);
+    expect(second.tools.list[0].selected()).toBe('b');
+    expect(second.view.table.selectedId).toBe('b');
+    expect(second.lazy.id).toBe('b');
+    expect(second.me).toBe(second);
+    expect(first.tools.list[0].selected()).toBe('a');
+  });
+
+  it('a part of the state is data, also when it holds a function', () => {
+    let runs = 0;
+    const store = createClassyStore({
+      other: 0,
+      doc: {n: 1, run: () => 1},
+      get picked() {
+        runs++;
+        return {doc: this.doc, at: null, day: new Date(0)};
+      },
+    });
+    const {picked} = snapshot(store);
+    store.other = 1;
+    expect(snapshot(store).picked).toBe(picked);
+    expect(runs).toBe(1);
+  });
+
+  it('a result that holds data only is kept while what it read is unchanged, a cyclic one too', () => {
+    const store = createClassyStore(new Table());
+    store.rows = [{id: 'a'}];
+    const first = snapshot(store);
+    const {byId, loop} = first;
+
+    store.other = 1;
+
+    const second = snapshot(store);
+    expect(second).not.toBe(first);
+    expect(second.byId).toBe(byId);
+    expect(second.loop).toBe(loop);
+  });
+});
+
 describe('computed getters — a snapshot getter that reads the live store', () => {
   const runs = {count: 0};
   class Cart extends ClassyStore {

@@ -491,6 +491,23 @@ describe('batch()', () => {
     expect(listener).not.toHaveBeenCalled();
   });
 
+  test('throws batch-async for an async store method, before it runs', () => {
+    class Loader {
+      loading = false;
+      async load() {
+        this.loading = true;
+      }
+      reload = async () => {
+        await this.load();
+      };
+    }
+    const store = createClassyStore(new Loader());
+    for (const run of [store.load, store.reload]) {
+      expect(() => batch(run as () => void)).toThrow('[batch-async]');
+    }
+    expect(store.loading).toBe(false);
+  });
+
   test('accepts at run time a callback that returns a promise without being async, and groups its writes', async () => {
     const store = createClassyStore({loading: false, saving: false});
     const listener = mock(() => {});

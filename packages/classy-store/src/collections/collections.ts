@@ -305,9 +305,13 @@ export class ReactiveMap<K, V> {
     };
   }
 
-  /** Calls `callback` for each entry, matching the native `Map.forEach` signature. */
+  /**
+   * Calls `callback` for each entry, matching the native `Map.forEach`
+   * signature. Snapshot semantics, as for the iterators: the callback may
+   * remove entries.
+   */
   forEach(callback: (value: V, key: K, map: ReactiveMap<K, V>) => void): void {
-    for (const [k, v] of this._entries) {
+    for (const [k, v] of this._entries.slice()) {
       callback(v, k, this);
     }
   }
@@ -438,9 +442,13 @@ export class ReactiveSet<T> {
     };
   }
 
-  /** Calls `callback` for each item, matching the native `Set.forEach` signature. */
+  /**
+   * Calls `callback` for each item, matching the native `Set.forEach`
+   * signature. Snapshot semantics, as for the iterators: the callback may
+   * remove items.
+   */
   forEach(callback: (value: T, key: T, set: ReactiveSet<T>) => void): void {
-    for (const v of this._items) {
+    for (const v of this._items.slice()) {
       callback(v, v, this);
     }
   }

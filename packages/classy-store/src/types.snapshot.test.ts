@@ -107,3 +107,50 @@ describe('Snapshot callable types', () => {
     }).toThrow();
   });
 });
+
+type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | JsonValue[]
+  | {[key: string]: JsonValue};
+type Nested = number | Nested[];
+type Tree = {kids: Tree[]} | readonly Tree[];
+
+describe('Snapshot of arrays, tuples and recursive unions', () => {
+  test('a recursive union that holds arrays compiles, and is readonly at every level', () => {
+    class Api {
+      payload: JsonValue = {list: [1, 'a', [null]]};
+      nested: Nested = [1, [2]];
+      tree: Tree = {kids: []};
+    }
+    const snap = snapshot(createClassyStore(new Api()));
+    const {payload, nested} = snap;
+    if (typeof payload !== 'object' || payload === null) throw new Error();
+    if (Array.isArray(payload) || !('list' in payload)) throw new Error();
+    expect(payload.list).toEqual([1, 'a', [null]]);
+    if (typeof nested === 'number') throw new Error();
+    expect(() => {
+      // @ts-expect-error A snapshot of a nested array has no mutators.
+      nested.push(3);
+    }).toThrow(TypeError);
+    expect(snap.tree).toEqual({kids: []});
+  });
+
+  test('an array is a readonly array of snapshots, and a tuple stays that tuple', () => {
+    expectTypeOf<Snapshot<{n: number}[]>>().toEqualTypeOf<
+      readonly {readonly n: number}[]
+    >();
+    expectTypeOf<Snapshot<readonly string[]>>().toEqualTypeOf<
+      readonly string[]
+    >();
+    expectTypeOf<Snapshot<[a: string, b?: {n: number}]>>().toEqualTypeOf<
+      readonly [a: string, b?: {readonly n: number}]
+    >();
+    expectTypeOf<Snapshot<[]>>().toEqualTypeOf<readonly []>();
+    expectTypeOf<Snapshot<[string, ...{n: number}[]]>>().toEqualTypeOf<
+      readonly [string, ...{readonly n: number}[]]
+    >();
+  });
+});

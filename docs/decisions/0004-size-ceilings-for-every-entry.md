@@ -327,6 +327,7 @@ so the first column of both tables holds the commit's subject.
 | fix(core): store the snapshot behind a tracking proxy given to a definition                                      | `./utils`       |          4,231 |      4,316 |
 | fix(core): refuse a same-value write to a property the raw object would refuse                                   | `.`             |          5,415 |      5,524 |
 | fix(devtools): follow what the real Redux DevTools extension does with pause, maxAge and filters                 | `./utils`       |          4,204 |      4,307 |
+| fix(snapshot): run a getter once per snapshot when its result can read `this` later                              | `.`             |          5,519 |      5,630 |
 
 ## Changes to the tooling
 

@@ -645,9 +645,10 @@ type Synchronous<T> =
  */
 export function batch<T>(run: () => Synchronous<T>): T {
   // Refused before it runs: the writes after an `await` would notify one by
-  // one, after `batch()` returned.
+  // one, after `batch()` returned. A store method hides the function it wraps.
+  const source: object = methodSources.get(run) ?? run;
   if (
-    (run as {[Symbol.toStringTag]?: unknown})[Symbol.toStringTag] ===
+    (source as {[Symbol.toStringTag]?: unknown})[Symbol.toStringTag] ===
     'AsyncFunction'
   ) {
     throw new TypeError(codedMessage('batch-async'));

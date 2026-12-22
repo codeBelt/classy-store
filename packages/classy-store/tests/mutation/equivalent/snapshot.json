@@ -79,5 +79,14 @@
     "replacement": "true",
     "occurrence": 1,
     "reason": "Performance only: a primitive or null element is never a child node, so snapshotValue() finds no child under its index and returns the value as it is. The check saves the String() of the index and the map lookup for every element of a list of primitives."
+  },
+  {
+    "file": "src/snapshot/snapshot.ts",
+    "scope": "readsLater",
+    "mutator": "ConditionalExpression",
+    "original": "isList",
+    "replacement": "false",
+    "occurrence": 2,
+    "reason": "Performance only: the descriptors of a list hold the same elements, and its length, which is a number, so the answer is the same. Going through the elements saves a descriptor per row of a getter's result."
   }
 ]
