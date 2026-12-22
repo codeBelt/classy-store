@@ -8,10 +8,10 @@ optional `@angular/core` peer set to `^22.0.0`. Angular 21 and earlier, Angular 
 and prereleases are outside this support range. Keep your application's Angular
 runtime and compiler packages aligned to the same release.
 
-The library and example pin the Angular framework and compiler to `22.2.6`.
-The example uses Angular CLI and build tools `22.2.7` with TypeScript `6.0.3`.
+The library and example pin the Angular framework and compiler to `22.3.4`.
+The example uses Angular CLI and build tools `22.3.2` with TypeScript `6.0.3`.
 Compatibility checks install the packed library into isolated consumers using
-Angular `22.0.0` and `22.2.3`, compile the shared fixture with each version's
+Angular `22.0.0` and `22.3.2`, compile the shared fixture with each version's
 compiler, and test timing, inputs, computed values, keyed lists, zoneless
 rendering, and cleanup. CI runs these six scenarios in Chromium for both versions;
 the normal source suite also runs in Firefox and WebKit.

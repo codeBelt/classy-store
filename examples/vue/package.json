@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@codebelt/classy-store": "workspace:*",
-    "vue": "3.5.45"
+    "vue": "3.5.48"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "6.0.11",

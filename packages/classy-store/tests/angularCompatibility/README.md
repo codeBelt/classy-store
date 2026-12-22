@@ -1,11 +1,11 @@
 # Packed Angular 22 compatibility
 
 Run `bun run test:angular:compatibility` from the repository root. This builds and
-packs the library, then installs isolated Angular 22.0.0 and 22.2.3 consumers.
+packs the library, then installs isolated Angular 22.0.0 and 22.3.2 consumers.
 Each consumer pins its Angular core, common, platform-browser, compiler,
 compiler-cli, CLI, and build packages to the selected version. The runner checks
 the installed dependency tree for mixed Angular versions and checks the packed
-optional peer range. The workspace's development/example framework packages use 22.2.6.
+optional peer range. The workspace's development/example framework packages use 22.3.4.
 
 Both consumers typecheck the public API and compile the same AOT fixture used by
 the source browser suite. The six shared scenarios cover timing/core batching,

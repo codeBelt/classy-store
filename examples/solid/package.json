@@ -12,8 +12,8 @@
   },
   "dependencies": {
     "@codebelt/classy-store": "workspace:*",
-    "@solidjs/web": "2.0.0",
-    "solid-js": "2.0.0"
+    "@solidjs/web": "2.0.5",
+    "solid-js": "2.0.5"
   },
   "devDependencies": {
     "@solidjs/vite-plugin": "3.0.1",

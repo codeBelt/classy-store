@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@codebelt/classy-store": "workspace:*",
-    "svelte": "5.57.3"
+    "svelte": "5.61.1"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.1",
