@@ -827,3 +827,64 @@ describe('shallowEqual as useClassyStore isEqual — integration', () => {
     expect(renderCount).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('A store with a cycle (decision 44)', () => {
+  afterEach(teardown);
+
+  type Self = {n: number; other: {m: number}; self?: Self};
+
+  it('auto-tracked: renders for a write it read through the cycle, not for another', () => {
+    const store = createClassyStore<Self>({n: 1, other: {m: 1}});
+    store.self = store;
+    const renderCount = mock(() => {});
+
+    function View() {
+      const snap = useClassyStore(store);
+      renderCount();
+      return <span>{snap.self?.self?.n}</span>;
+    }
+
+    setup();
+    render(<View />);
+    expect(container.textContent).toBe('1');
+
+    act(() => {
+      store.other.m = 2;
+    });
+    expect(renderCount).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      store.n = 5;
+    });
+    expect(container.textContent).toBe('5');
+    expect(renderCount).toHaveBeenCalledTimes(2);
+  });
+
+  it('selector: a row of a tree with parent pointers is new after a write to another row', () => {
+    type Row = {id: number; value: number; parent?: unknown};
+    const tree = createClassyStore<{children: Row[]}>({
+      children: [
+        {id: 0, value: 0},
+        {id: 1, value: 0},
+      ],
+    });
+    for (const child of tree.children) child.parent = tree;
+    const renderCount = mock(() => {});
+
+    function View() {
+      const row = useClassyStore(tree, (snap) => snap.children[0]);
+      renderCount();
+      return <span>{row.value}</span>;
+    }
+
+    setup();
+    render(<View />);
+    act(() => {
+      tree.children[1].value = 9;
+    });
+
+    // Everything on a cycle gets a new snapshot, so the row is new.
+    expect(container.textContent).toBe('0');
+    expect(renderCount).toHaveBeenCalledTimes(2);
+  });
+});

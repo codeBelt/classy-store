@@ -14,15 +14,30 @@ export function getArrayIndex(key: string | symbol): number | undefined {
   return undefined;
 }
 
-/** Visit only present indices, including non-enumerable ones. Keep trailing holes. */
+/**
+ * Visit only present indices, including non-enumerable ones. Keep trailing
+ * holes. A caller that must hand out the array before it is filled passes it.
+ */
 export function mapOwnArrayElements<T, U>(
   source: readonly T[],
-  project: (value: T, key: string) => U,
+  project: (value: T, index: number) => U,
+  result: U[] = new Array<U>(source.length),
 ): U[] {
-  const result = new Array<U>(source.length);
+  const length = source.length;
+  // Nearly every array is dense: walk it by index up to the first hole. A
+  // sparse array reaches its first hole within its populated count, so a
+  // trailing hole spanning billions of slots still costs no length-sized scan.
+  // `in` is an order of magnitude cheaper here than an own-property check.
+  let index = 0;
+  for (; index < length && index in source; index++) {
+    result[index] = project(source[index], index);
+  }
+  if (index === length) return result;
   for (const key of Object.getOwnPropertyNames(source)) {
-    const index = getArrayIndex(key);
-    if (index !== undefined) result[index] = project(source[index], key);
+    const later = getArrayIndex(key);
+    if (later !== undefined && later > index) {
+      result[later] = project(source[later], later);
+    }
   }
   return result;
 }
@@ -35,7 +50,8 @@ export function mapOwnArrayElements<T, U>(
 export const PROXYABLE = Symbol.for('@codebelt/classy-store.proxyable');
 
 /**
- * Returns `true` if `value` is a plain object (created via `{}` or `new Object()`).
+ * Returns `true` if `value` is a plain object (created via `{}` or `new Object()`),
+ * in this realm or another one: an iframe, or a Node `vm` context (decision 9).
  * Needed by `canProxy()` to distinguish plain objects (which should be deep-proxied)
  * from class instances, Date, Map, etc. (which should not).
  */
@@ -44,7 +60,24 @@ export function isPlainObject(
 ): value is Record<string | symbol, unknown> {
   if (typeof value !== 'object' || value === null) return false;
   const proto = Object.getPrototypeOf(value);
-  return proto === objectProto || proto === null;
+  // Kept small, so an engine can inline it: only a prototype that is not
+  // this realm's `Object.prototype` reaches the realm check.
+  return proto === objectProto || proto === null || isOtherRealmObject(proto);
+}
+
+const objectSource = Function.prototype.toString.call(Object);
+
+/**
+ * Another realm's `Object.prototype`: it ends its chain, and its own
+ * `constructor` prints as this realm's `Object` does.
+ */
+function isOtherRealmObject(proto: object): boolean {
+  if (Object.getPrototypeOf(proto) !== null) return false;
+  const ctor = Object.getOwnPropertyDescriptor(proto, 'constructor')?.value;
+  return (
+    typeof ctor === 'function' &&
+    Function.prototype.toString.call(ctor) === objectSource
+  );
 }
 
 /**

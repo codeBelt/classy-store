@@ -5,11 +5,12 @@
   "scripts": {
     "dev": "bun --bun next dev",
     "build": "bun --bun next build",
-    "start": "bun --bun next start"
+    "start": "bun --bun next start",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@codebelt/classy-store": "workspace:*",
-    "next": "16.4.6",
+    "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

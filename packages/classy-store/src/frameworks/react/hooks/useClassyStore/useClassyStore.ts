@@ -9,6 +9,7 @@ import {
 } from '../../../../storeRuntime';
 import type {Snapshot} from '../../../../types';
 import {SnapshotTargetCache} from '../../utils/snapshotTargetCache/snapshotTargetCache';
+import {TrackedProxyCache} from '../../utils/trackedProxyCache/trackedProxyCache';
 import {TrackingReadMap} from '../../utils/trackingReadMap/trackingReadMap';
 import type {
   EqualityFn,
@@ -59,9 +60,20 @@ export function useClassyStore<T extends object, S>(
 
   const isEqual = selectorOptions?.isEqual;
 
+  // Every render of this hook shares its proxies, so they share its read map.
+  // Weak keys release the reads of a snapshot once it is unreachable.
+  const readsRef = useRef<TrackingReadMap>(undefined);
+  readsRef.current ??= new TrackingReadMap();
+  const reads = readsRef.current;
+  const proxyCacheRef = useRef<TrackedProxyCache>(undefined);
+  proxyCacheRef.current ??= new TrackedProxyCache();
+
   // React must observe mutations during the event that changes a controlled
   // input. Ordinary core subscriptions retain their default microtask batching.
-  const subscribe = useMemo(() => createSubscription(proxyStore), [proxyStore]);
+  const subscribe = useMemo(
+    () => createSubscription(proxyStore, reads),
+    [proxyStore, reads],
+  );
 
   // ── Refs used by both modes (always allocated to satisfy Rules of Hooks) ──
 
@@ -84,20 +96,20 @@ export function useClassyStore<T extends object, S>(
     [proxyStore, selector, isEqual, initialSnapshot],
   );
 
-  // Each render owns its read set, seeded from committed reads of the same
-  // immutable objects. Memoization can skip those reads on subsequent renders.
-  // Weak keys release old dependencies as their snapshots become unreachable.
-  const committedReads = useRef(new WeakMap<object, unknown>()).current;
-  const affected = new TrackingReadMap(committedReads);
-  const proxyCache = useRef(new WeakMap<object, unknown>()).current;
+  // The snapshot this render shows, and whether the store has moved on from it.
   let previousAutoSnapshot: Snapshot<T> | undefined;
+  let behind = false;
   const getSnapshot = (): Snapshot<T> | S => {
     if (getSelectedSnapshot) return getSelectedSnapshot();
     const nextSnapshot = snapshot(proxyStore);
+    behind = false;
     if (
       previousAutoSnapshot &&
-      !isChanged(previousAutoSnapshot, nextSnapshot, affected)
+      // The fourth argument is proxy-compare's guard for a snapshot that
+      // holds a cycle (decision 44).
+      !isChanged(previousAutoSnapshot, nextSnapshot, reads, new WeakMap())
     ) {
+      behind = previousAutoSnapshot !== nextSnapshot;
       return previousAutoSnapshot;
     }
     previousAutoSnapshot = nextSnapshot;
@@ -108,7 +120,7 @@ export function useClassyStore<T extends object, S>(
     const serverResult = getServerSnapshot
       ? getServerSnapshot()
       : getSnapshot();
-    // This render's read set can filter the first live update, too. Seed only
+    // The read map can filter the first live update, too. Seed only
     // when React hydrates so client-only mounts always start from current data.
     if (!selector) previousAutoSnapshot = serverResult as Snapshot<T>;
     return serverResult;
@@ -120,17 +132,18 @@ export function useClassyStore<T extends object, S>(
     readServerSnapshot,
   );
 
+  // Every commit: the callbacks of the render on screen are the ones to ask.
   useEffect(() => {
     committedSelectionRef.current = selector ? {value: result as S} : undefined;
-    affected.commit();
-  }, [result, selector, affected]);
+    reads.isBehind = () => behind;
+  });
 
   return selector
     ? result
     : (createProxy(
         result as Snapshot<T>,
-        affected,
-        proxyCache,
+        reads,
+        proxyCacheRef.current,
         snapshotTargets,
       ) as Snapshot<T>);
 }
@@ -140,9 +153,18 @@ export function useClassyStore<T extends object, S>(
 // Construct stable callbacks outside the hook's lexical scope. Engines can
 // share a closure context with render-local values, otherwise keeping the first
 // result and auto-tracked snapshot alive for the entire mounted subscription.
-function createSubscription<T extends object>(proxyStore: T) {
-  return (onStoreChange: () => void) =>
-    coreSubscribe(proxyStore, onStoreChange, {sync: true});
+function createSubscription<T extends object>(
+  proxyStore: T,
+  reads: TrackingReadMap,
+) {
+  return (onStoreChange: () => void) => {
+    const unsubscribe = coreSubscribe(proxyStore, onStoreChange, {sync: true});
+    reads.check = onStoreChange;
+    return () => {
+      unsubscribe();
+      reads.check = undefined;
+    };
+  };
 }
 
 function createSnapshotGetters<T extends object, S>(

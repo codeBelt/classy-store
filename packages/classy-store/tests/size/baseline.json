@@ -1,0 +1,50 @@
+{
+  "bun": "1.4.5",
+  "entries": {
+    ".": {
+      "minified": 15878,
+      "gzip": 5415,
+      "added": 0
+    },
+    "./utils": {
+      "minified": 27171,
+      "gzip": 9637,
+      "added": 4222
+    },
+    "./collections": {
+      "minified": 19027,
+      "gzip": 6291,
+      "added": 876
+    },
+    "./react": {
+      "minified": 20417,
+      "gzip": 7072,
+      "added": 1657
+    },
+    "./react/server": {
+      "minified": 16231,
+      "gzip": 5569,
+      "added": 154
+    },
+    "./vue": {
+      "minified": 16591,
+      "gzip": 5750,
+      "added": 335
+    },
+    "./svelte": {
+      "minified": 16266,
+      "gzip": 5585,
+      "added": 170
+    },
+    "./angular": {
+      "minified": 16615,
+      "gzip": 5758,
+      "added": 343
+    },
+    "./solid": {
+      "minified": 16516,
+      "gzip": 5725,
+      "added": 310
+    }
+  }
+}

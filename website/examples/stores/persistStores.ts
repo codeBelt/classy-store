@@ -214,6 +214,12 @@ export function createPersistenceExamples(storage: Storage) {
         throw new TypeError('Invalid stored accent');
       return stored;
     },
+    // A record that fails the checks above is kept and nothing is written
+    // over it. Preferences are not worth keeping: give the record up, so the
+    // next edit saves.
+    onError(_error, operation, handle) {
+      if (operation === 'parse') void handle.clear();
+    },
   });
   // #endregion save-preferences
 

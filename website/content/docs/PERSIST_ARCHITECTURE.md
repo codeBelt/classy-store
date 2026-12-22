@@ -13,7 +13,7 @@ Internal design documentation for the `persist()` utility in `@codebelt/classy-s
 
 3. **Storage adapters.** `StorageAdapter` reads a string or `null`, writes a string, and removes a key. Reads, writes, and removals can return promises. A wrapper around a database can implement the contract by returning `Promise<string | null>` on read and `Promise<void>` on write or removal.
 
-4. **Class-aware defaults.** Default property selection excludes getters and functions. Explicit `properties` lists are used as supplied and should name writable data fields.
+4. **Class-aware defaults.** Default property selection excludes getters and functions. An explicit `properties` list is checked when `persist()` is called: a getter, a setter or a method in it throws `[persist-option]`.
 
 ## How It Hooks Into the Existing Architecture
 
@@ -59,10 +59,7 @@ src/
     persist/
       persist.ts                # Storage queue, hydration, and persistence logic
       persist.types.ts          # Public options, transforms, adapter, status, and handle
-      persist.test.ts           # Tests with mock storage adapters
-      persist.api.test.ts       # Public lifecycle and status behavior
-      persist.concurrent.test.ts # Overlapping reads, writes, and disposal
-      persist.errors.test.ts    # Error reporting and rejection policy
+      persist*.test.ts          # Tests, one file per subject
 package.json                    # "./utils" export entry
 tsdown.config.ts                # 'src/utils/index.ts' in entry array
 ```
@@ -71,23 +68,30 @@ tsdown.config.ts                # 'src/utils/index.ts' in entry array
 
 Each `persist()` call creates a closure with the following internal state:
 
-| Variable              | Type                                    | Purpose                                                                           |
-| --------------------- | --------------------------------------- | --------------------------------------------------------------------------------- |
-| `disposed`            | `boolean`                               | Guards against writes after `dispose()`                                           |
-| `debounceTimer`       | `ReturnType<typeof setTimeout> \| null` | Active debounce timer (cancelled on save/clear/dispose or accepted hydration)     |
-| `storageQueue`        | `Promise<void> \| undefined`            | Orders this handle's writes/removals and lets reads wait for prior operations     |
-| `hydrationRequest`    | `number`                                | Rejects read results superseded by newer requests or storage events               |
-| `skipAutoSaveVersion` | `number \| undefined`                   | Skips a restored or already scheduled revision                                    |
-| `clearedVersion`      | `number \| undefined`                   | Suppresses writes through the last clear, including remaining restore assignments |
-| `hydratedFlag`        | `boolean`                               | Synchronous hydration status                                                      |
-| `expiredFlag`         | `boolean`                               | Set to `true` when hydration encounters expired data                              |
-| `lastError`           | `PersistStatus['lastError']`            | Latest reported failure; cleared after a successful operation                     |
-| `resolveHydrated`     | `() => void`                            | Resolves the `hydrated` promise                                                   |
-| `resolvedProps`       | `Array<{key, transform?}>`              | Normalized property list with optional transforms                                 |
-| `transformMap`        | `Map<string, PropertyTransform>`        | Fast lookup from key to transform                                                 |
-| `propKeys`            | `string[]`                              | Flat list of property keys to persist                                             |
+| Variable              | Type                                   | Purpose                                                                       |
+| --------------------- | -------------------------------------- | ----------------------------------------------------------------------------- |
+| `disposed`            | `boolean`                              | Guards against writes after `dispose()`                                       |
+| `debounceTimer`       | `Timeout \| undefined`                 | Active debounce timer (cancelled on save/clear/dispose or accepted hydration) |
+| `storageQueue`        | `Promise<void> \| undefined`           | Orders this handle's writes/removals and lets reads wait for prior operations |
+| `hydrationRequest`    | `number`                               | Rejects read results superseded by newer requests or storage events           |
+| `reading`             | `number`                               | Reads in flight; background saves wait while it is above zero                 |
+| `saveAfterRead`       | `boolean`                              | A local edit asked to be saved during a read; written once the read settles   |
+| `skipAutoSaveVersion` | `number \| undefined`                  | Skips a restored or already scheduled revision                                |
+| `clearedVersion`      | `number \| undefined`                  | Suppresses a write of the revision that was current at the last clear         |
+| `heardVersion`        | `number`                               | The revision last announced; a later one holds an edit still to be saved      |
+| `hasRead`             | `boolean`                              | A read has settled, or `clear()` ran: until then nothing is saved             |
+| `blocked`             | `[unknown] \| null`                    | The report of a record this handle must not write over                        |
+| `keepRecord`          | `boolean`                              | Set by a read once the record holds data, so a later failure blocks           |
+| `baseline`            | `Record<string, unknown> \| undefined` | The state a read restores over; the first read's until a read has settled     |
+| `hydratedFlag`        | `boolean`                              | Synchronous hydration status                                                  |
+| `expiredFlag`         | `boolean`                              | Set to `true` when hydration encounters expired data                          |
+| `lastError`           | `PersistStatus['lastError']`           | Latest reported failure; cleared after a successful operation                 |
+| `resolveHydrated`     | `() => void`                           | Resolves the `hydrated` promise                                               |
+| `resolvedProps`       | `Array<{key, transform?}>`             | Normalized property list with optional transforms                             |
+| `transformMap`        | `Map<string, PropertyTransform>`       | Fast lookup from key to transform                                             |
+| `propKeys`            | `string[]`                             | Flat list of property keys to persist                                         |
 
-Bookkeeping is per handle. Two handles reading different keys into one store still check the same store version. Applying either read can invalidate the other, and the discarded read's handle can save its defaults over stored data. Attach and hydrate those handles one at a time during initialization. Separate handles writing the same storage key also need application-level coordination.
+Bookkeeping is per handle. Two handles that persist different fields of one store do not disturb each other: a restore compares and writes only the fields of its own handle, and a save they cause in each other writes the state both have restored. Separate handles writing the same storage key need application-level coordination.
 
 ## Save Flow
 
@@ -98,9 +102,11 @@ Triggered by `subscribe(proxy, callback)` firing after each batched mutation:
 2. if disposed or this revision was already saved, restored, or explicitly cleared → return
 3. if debounce > 0:
      cancel existing timer
-     schedule new timer → goto step 4 after delay
+     schedule new timer → goto step 4 after delay (or at once on 'pagehide')
    else:
      goto step 4 immediately
+   if a read is in flight, no read has settled yet, or the stored record is
+   one this handle must not write over → return (the first two save after the read)
 4. snapshot(proxy) → cached snapshot (with ordinary opaque-leaf semantics)
 5. for each key in propKeys:
      read value from snapshot
@@ -122,7 +128,7 @@ that have not started. This queue belongs to one handle, not the storage key glo
 
 On initialization, `resolveProperties()` determines which keys to persist:
 
-- **If `properties` is provided:** each entry is either a string key (used as-is) or a `PropertyTransform` descriptor (key extracted, transform stored in `transformMap`).
+- **If `properties` is provided:** each entry is either a string key or a `PropertyTransform` descriptor (key extracted, transform stored in `transformMap`).
 - **If `properties` is omitted:** takes a snapshot of the store, iterates `Object.keys()`, and excludes:
   - **Getters:** detected via `findGetterDescriptor()` walking the prototype chain with `Object.getOwnPropertyDescriptor`.
   - **Methods:** detected via `typeof value === 'function'` on the proxy.
@@ -157,32 +163,59 @@ Triggered in three scenarios:
 All three call the same `applyPersistedState(raw)` function:
 
 Async reads first wait for prior writes/removals. They capture a request number
-and the store version, and only apply their result if both are still current and
-the handle remains active. A newer read/save/clear/storage event changes the
-request number; a local edit changes the store version. Obsolete results and
-read errors are ignored. A restore records the revision attributable to its direct field assignments.
-The batched save skips that revision. Additional writes by synchronous or
-batched subscribers advance the revision and are saved. If a synchronous subscriber edits a pending top-level field, a snapshot comparison detects changes to its presence or value, including nested edits. The restore skips that field and continues applying the others.
+and a baseline snapshot of the store, and apply their result only if the request
+is still current and the handle remains active. A newer read, an explicit
+save/clear, or a storage event changes the request number. Obsolete results and
+read errors are ignored.
+
+A local edit does not make a read obsolete. When the result arrives, each pending
+field is compared with the baseline snapshot: a field whose presence or snapshot
+identity changed was edited locally, including by a nested edit, and keeps its
+local value; the others are restored. While any read is in flight, background
+saves are deferred (`saveAfterRead`), so an edit cannot replace the stored record
+with defaults before the read restores it. When the last read settles, one save
+writes the merged state. `save()` and `clear()` cancel that deferred save.
+
+A restore writes the fields in one transaction (`batch()`), and takes a
+snapshot inside it to check that the result can be snapshotted. Each write is
+logged, those made inside a nested object included. If a write or that snapshot
+throws, the log is undone from the end and the record is reported as
+`persist-invalid`: it has nothing to keep. Synchronous subscribers hear the
+restore once, after the whole record is in. The restore records the revision of
+its own writes, and the batched save skips it; writes made by subscribers
+afterwards advance the revision and are saved. When an edit made earlier in the
+same tick has not been announced yet, nothing is skipped, and it is saved with
+what was restored.
+
+`restoreValue()` decides how a value gets in (decision 49):
+plain data as a new object, and a class instance, an object with functions or
+accessors of its own, or one that something subscribes to, in place.
 
 ```
 1. JSON.parse(raw) → envelope
-2. Check that envelope and envelope.state are non-null objects
-   if invalid → return silently (corrupted data)
-3. if envelope.expiresAt exists AND Date.now() >= expiresAt:
+2. Check that envelope and envelope.state are plain objects, and that
+   expiresAt is a number, null or missing
+   if invalid → throw persist-invalid (nothing to keep)
+3. if expiresAt is a number AND Date.now() >= expiresAt:
      set expiredFlag = true
      if clearOnExpire → storage.removeItem(name)
      return (skip hydration)
-4. if envelope.version !== options.version AND migrate exists:
-     state = migrate(state, envelope.version)
+4. the stored version (0 when absent) must be a finite number >= 0, else persist-invalid
+   from here on a failure keeps the record and stops this handle writing
+   if it is above options.version → throw persist-newer
+   if it is below options.version:
+     if no migrate → return without applying (an old format is dropped)
+     state = migrate(state, storedVersion); a thenable or a non-plain result → persist-not-plain
 5. for each stored state key:
      if transform exists → state[key] = transform.deserialize(state[key])
-6. For a custom merge, build currentState from the baseline snapshot (only propKeys)
+6. For a custom merge, build currentState from the store's current snapshot (only propKeys)
 7. Apply merge strategy:
      'shallow': apply the stored fields only
-     custom function: merge(persistedState, currentState)
-8. for each key in propKeys:
-     if key is present in mergedState and still pending → proxy[key] = cloneSnapshotValue(mergedState[key])
-     (goes through SET trap → reactivity → batched notification)
+     custom function: merge(persistedState, currentState); a non-plain result → persist-not-plain
+8. keys = propKeys present in mergedState and unchanged since the baseline
+   in one batch(): proxy[key] = restoreValue(value, proxy[key]) for each key,
+   then snapshot(proxy)
+   on a throw: undo every logged write → persist-invalid
 9. Initial/manual read completion marks hydratedFlag and resolves hydrated.
    Storage-event application alone does not mark hydration settled.
 ```
@@ -194,12 +227,14 @@ batched subscribers advance the revision and are saved. If a synchronous subscri
 | `'shallow'` (default) | Assign only selected keys present in the stored state. Other live fields retain their values and identity. |
 | Custom `fn`           | `fn(persisted, current)` -- full control. Enables deep merge or selective overrides.                       |
 
-The public merge option accepts `shallow` or a function. Shallow merging replaces each stored top-level property, including its nested value; use a custom function to combine nested data.
+The public merge option accepts `shallow` or a function. Shallow merging gives each stored top-level property the stored data, nested values included; use a custom function to combine nested data.
 
 ### Error Handling
 
 - **Corrupted JSON** in storage (`JSON.parse` throws): reported as `parse` through `onError` and status, with no state changes.
-- **Invalid envelope** (missing `.state` or not an object): detected by shape check, skipped silently.
+- **Invalid envelope** (an envelope or `state` that is not a plain object, a bad `version` or `expiresAt`): reported as `parse` with an `Error` carrying `persist-invalid`; the next save replaces it.
+- **A newer record, or one that `migrate`, `merge` or a `deserialize` failed on**: reported as `parse` (`persist-newer`, `persist-not-plain`, or the thrown value). The handle does not write while it is there, until `clear()`, a `rehydrate()` that restores, finds none or finds nothing to keep, or such a record or its removal from another tab.
+- **Reports** go to `onError(error, operation, handle)`, or, without it, to `console.error` with the code `persist-failed`. An error thrown by `onError` is logged with `console.error`.
 - **Adapter read errors** during `storage.getItem()` are reported as `read` when the request is current. Exceptions during migration, deserialization, merge, or assignment are reported as `parse`. Initial hydration settles after reporting. Explicit `rehydrate()` rejects with the original error.
 - **Serialization and storage writes** report `write` for failures in a property's serializer, `JSON.stringify`, or `storage.setItem()`. Storage removal failures report `remove`.
 
@@ -217,8 +252,9 @@ sequenceDiagram
   TabA->>LS: setItem('my-store', newJSON)
   LS->>Event: StorageEvent { key: 'my-store', newValue: newJSON }
   Event->>TabB: onStorageEvent fires
-  TabB->>TabB: if key !== name → ignore
-  TabB->>TabB: if newValue is null → ignore (cleared)
+  TabB->>TabB: if key !== name → ignore (a null key, clear(), counts when storageArea is this storage)
+  TabB->>TabB: if storage is a Storage and not storageArea → ignore
+  TabB->>TabB: if newValue is null → may write again, nothing to restore (cleared)
   TabB->>TabB: if storageArea now contains another value → ignore (obsolete)
   TabB->>TabB: applyPersistedState(newValue)
   Note over TabB: proxy[key] = value → SET trap → reactivity
@@ -231,7 +267,7 @@ Key properties of `window.storage`:
 - The event payload includes `key`, `oldValue`, `newValue`, and `storageArea`.
 
 `syncTabs` defaults to `false`; enable it explicitly for localStorage-backed state.
-Use distinct names across storage areas. The listener checks the key and the current value in the emitting area, so a matching event can apply even when that area differs from the handle's adapter.
+The listener checks the key, the area when the handle's `storage` is a `Storage`, and the current value in the emitting area. A custom adapter cannot be compared with an area, so a same-key event from any area applies to it: give its record a key of its own.
 
 ## Cleanup
 
@@ -241,7 +277,8 @@ Use distinct names across storage areas. The listener checks the key and the cur
 1. Set disposed = true (guards all future writes)
 2. Cancel pending debounce timer (if any)
 3. Call unsubscribe from store mutations (remove subscribe callback)
-4. Remove window 'storage' event listener (if syncTabs was active)
+4. Remove the window 'storage' listener (if syncTabs was active) and the
+   'pagehide' listener (if debounce is above 0)
 5. Publish disposed status and clear status listeners
 ```
 
@@ -278,7 +315,7 @@ graph LR
   persist --> snapshot["snapshot.ts: snapshot()"]
   persist --> findGetter["utils/internal/internal.ts: findGetterDescriptor()"]
   persist --> version["core.ts: internal getVersion()"]
-  persist --> clone["cloneSnapshotValue()"]
+  persist --> restore["cloneSnapshot.ts: restoreValue()"]
   persist --> status["createUtilityStatus()"]
   utilsIndex["utils/index.ts"] --> persist
 ```
@@ -290,7 +327,7 @@ graph LR
 - `snapshot()` -- to read cached state for serialization
 - `findGetterDescriptor()` -- to detect class getters during property resolution
 - `createUtilityStatus()` -- to cache and publish utility status
-- `cloneSnapshotValue()` -- to restore mutable values from snapshots
+- `restoreValue()`, `put()` and `undoWrites()` -- to write a restored value, and to take a failed restore back
 
 ## Performance Characteristics
 
@@ -299,7 +336,7 @@ graph LR
 | Property resolution | Depends on the initial snapshot and keys  | Default selection snapshots the store and checks each enumerable string key |
 | Save                | Depends on state size and transforms      | Snapshot work + selected-field traversal + JSON serialization + adapter I/O |
 | Debounce scheduling | O(1) per notification                     | Timer reset; serialization and write happen when it fires                   |
-| Hydration           | Depends on payload and restored state     | Parse + user callbacks + mutable cloning + assignments and notifications    |
+| Hydration           | Depends on payload and restored state     | Parse + user callbacks + building new objects + assignments, notifications  |
 | Cross-tab sync      | Same state-application costs as hydration | Uses the event payload, with a current-value check                          |
 | `save()`            | Same serialization costs as auto-save     | Captures immediately, then waits for queued adapter work                    |
 | `dispose()`         | Depends on status listeners               | Cancels timer/subscriptions and publishes final status                      |
@@ -316,7 +353,7 @@ A per-property transform can handle one value, such as a `Date`, while other fie
 
 ### Why exclude getters automatically?
 
-Restoring the `todos` data gives `get remaining()` the inputs it needs to compute the current count. Including a getter explicitly in `properties` can cause hydration to fail when it tries to assign a stored value to a getter without a setter.
+Restoring the `todos` data gives `get remaining()` the inputs it needs to compute the current count. Naming a getter in `properties` throws `[persist-option]`.
 
 ### Why a hydrated Promise instead of lifecycle hooks?
 
@@ -325,6 +362,8 @@ Restoring the `todos` data gives `get remaining()` the inputs it needs to comput
 ### Why debounce instead of throttle?
 
 Debounce waits for a quiet period after the last mutation. Throttle writes at regular intervals. For persistence, debounce is more appropriate: it coalesces bursts of mutations (like typing) into a single write, while throttle would write mid-burst with potentially incomplete state. `save()` provides the escape hatch for "write right now" scenarios.
+
+## Test coverage
 
 | Group                   | What's covered                                                                                                                                           |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -481,6 +481,38 @@ describe('snapshot()', () => {
       const keys = Object.keys(snap);
       expect(keys).not.toContain('increment');
     });
+
+    it('carries class getters on its prototype, and lists, spreads and serialises the data only', () => {
+      class Cart {
+        prices = [2, 3];
+        get total() {
+          return this.prices.reduce((sum, price) => sum + price, 0);
+        }
+      }
+      const snap = snapshot(createClassyStore(new Cart()));
+
+      expect(Object.keys(snap).sort()).toEqual(['prices']);
+      expect({...snap} as object).toEqual({prices: [2, 3]});
+      expect(JSON.parse(JSON.stringify(snap))).toEqual({
+        prices: [2, 3],
+      });
+      expect(snap.total).toBe(5);
+    });
+
+    it('keeps an own getter as enumerable as it was declared', () => {
+      const source = {count: 2};
+      Object.defineProperty(source, 'hidden', {
+        get() {
+          return 'secret';
+        },
+        enumerable: false,
+        configurable: true,
+      });
+      const snap = snapshot(createClassyStore(source));
+
+      expect(Object.keys(snap)).toEqual(['count']);
+      expect((snap as {hidden?: string}).hidden).toBe('secret');
+    });
   });
 
   // ── Untracked nested objects ──────────────────────────────────────────
@@ -555,7 +587,7 @@ describe('snapshot()', () => {
       expect(snap.count).toBe(42);
     });
 
-    it('throws a clear error when the store contains a circular reference', () => {
+    it('keeps a circular reference in the store (decision 44)', () => {
       const raw: {self: unknown; data: {parent: unknown}} = {
         self: null,
         data: {parent: null},
@@ -563,22 +595,26 @@ describe('snapshot()', () => {
       raw.self = raw;
       raw.data.parent = raw.data;
       const s = createClassyStore(raw);
-      expect(() => snapshot(s)).toThrow(/circular reference/);
+      const snap = snapshot(s);
+      expect(snap.self).toBe(snap);
+      expect(snap.data.parent).toBe(snap.data);
     });
 
-    it('throws on a self-referencing array (tracked sub-tree)', () => {
+    it('keeps a self-referencing array (tracked sub-tree)', () => {
       const raw: {items: unknown[]} = {items: []};
       raw.items.push(raw.items);
       const s = createClassyStore(raw);
-      expect(() => snapshot(s)).toThrow(/circular reference/);
+      const snap = snapshot(s);
+      expect(snap.items[0]).toBe(snap.items);
     });
 
-    it('throws on a circular reference inside an untracked nested plain object', () => {
-      // The cycle must be detected even before the first nested proxy read.
+    it('keeps a circular reference inside an untracked nested plain object', () => {
+      // The cycle is kept even before the first nested proxy read.
       const inner: {self: unknown} = {self: null};
       inner.self = inner;
       const s = createClassyStore({outer: {nested: inner}});
-      expect(() => snapshot(s)).toThrow(/circular reference/);
+      const snap = snapshot(s);
+      expect(snap.outer.nested.self).toBe(snap.outer.nested);
     });
   });
 });
@@ -617,6 +653,22 @@ describe('snapshot data properties and accessors', () => {
     expect(snapshot(store).user.name).toBe('after');
     expect(snapshot(store).name).toBe('after');
     expect(old.name).toBe('before');
+  });
+
+  it('reads a setter-only accessor as undefined on a snapshot', () => {
+    class Form {
+      stored = 'before';
+      set draft(value: string) {
+        this.stored = value;
+      }
+    }
+    const store = createClassyStore(new Form());
+    store.draft = 'after';
+    const snap = snapshot(store);
+
+    expect(snap.stored).toBe('after');
+    expect('draft' in snap).toBe(true);
+    expect((snap as {draft?: unknown}).draft).toBeUndefined();
   });
 
   it('memoizes object-literal getters on the immutable snapshot', () => {

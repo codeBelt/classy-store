@@ -1,0 +1,20 @@
+[
+  {
+    "file": "src/utils/devtools/devtools.ts",
+    "scope": "devtools > unsubscribeFromStore",
+    "mutator": "ConditionalExpression",
+    "original": "directWrites",
+    "replacement": "false",
+    "occurrence": 1,
+    "reason": "Performance only: without the early return every direct write queues a microtask; the first one sends the entry and clears `directWrites`, and every later one finds it cleared and returns. One entry per task either way."
+  },
+  {
+    "file": "src/utils/devtools/devtools.ts",
+    "scope": "devtools > parse",
+    "mutator": "BlockStatement",
+    "original": "{ // A malformed state changes nothing. return undefined; }",
+    "replacement": "{}",
+    "occurrence": 1,
+    "reason": "Same behaviour: an empty catch block ends the function, which then returns `undefined`, the value the block returns."
+  }
+]

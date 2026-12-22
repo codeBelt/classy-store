@@ -1,5 +1,8 @@
-import {describe, expect, it, mock} from 'bun:test';
+import {describe, expect, it, mock, spyOn} from 'bun:test';
+import {reactiveMap} from '../../collections/index';
 import {createClassyStore} from '../../core/core';
+import {snapshot} from '../../snapshot/snapshot';
+import * as runtime from '../../storeRuntime';
 import {subscribeKey} from './subscribe-key';
 
 /** Flush the queueMicrotask-based batching. */
@@ -276,5 +279,160 @@ describe('subscribeKey', () => {
     await tick();
 
     expect(cb).toHaveBeenCalledTimes(0);
+  });
+});
+
+// ── Decision 31: the live value, without a snapshot of the whole store ─────
+
+class Model {
+  count = 0;
+  user = {name: 'a', tags: ['x']};
+  list = [1, 2];
+  when = new Date(0);
+  frozen: Readonly<{k: number}> = Object.freeze({k: 1});
+  map = reactiveMap<string, {n: number}>([['a', {n: 1}]]);
+  other = 0;
+  missing?: number;
+  callback = () => 'first';
+  get double() {
+    return this.count * 2;
+  }
+  get userView() {
+    return this.user;
+  }
+  get pair() {
+    return [this.count, this.other];
+  }
+  bump() {
+    this.count++;
+  }
+}
+
+const keys = [
+  'count',
+  'user',
+  'list',
+  'when',
+  'frozen',
+  'map',
+  'missing',
+  'callback',
+  'double',
+  'userView',
+  'pair',
+  'bump',
+] as const;
+
+const steps: [string, (store: Model) => void][] = [
+  ['count++', (store) => store.count++],
+  ['other++', (store) => store.other++],
+  ['user.name = b', (store) => (store.user.name = 'b')],
+  ['user.tags.push(y)', (store) => store.user.tags.push('y')],
+  [
+    'user = the same object',
+    (store) => {
+      const same = store.user;
+      store.user = same;
+    },
+  ],
+  [
+    'user = a new equal object',
+    (store) => (store.user = {name: 'b', tags: ['x', 'y']}),
+  ],
+  ['list[0] = 9', (store) => (store.list[0] = 9)],
+  ['when = new Date(1)', (store) => (store.when = new Date(1))],
+  [
+    'frozen = a new frozen object',
+    (store) => (store.frozen = Object.freeze({k: 2})),
+  ],
+  ['map.get(a).n++', (store) => (store.map.get('a') as {n: number}).n++],
+  ['map.set(b)', (store) => store.map.set('b', {n: 2})],
+  ['missing = 1', (store) => (store.missing = 1)],
+  ['delete missing', (store) => delete store.missing],
+  ['callback = another function', (store) => (store.callback = () => 'second')],
+  ['bump()', (store) => store.bump()],
+];
+
+describe('subscribeKey: what the callback is handed (decision 31)', () => {
+  it.each([true, false])(
+    'with sync %p, each call hands the field of a whole snapshot, new and previous, and only when it changed',
+    async (sync) => {
+      const store = createClassyStore(new Model());
+      const calls = new Map<string, unknown[][]>();
+      for (const key of keys) {
+        calls.set(key, []);
+        subscribeKey(
+          store,
+          key,
+          (value, previous) => {
+            calls.get(key)?.push([value, previous]);
+          },
+          {sync},
+        );
+      }
+
+      for (const [, run] of steps) {
+        const before = snapshot(store) as unknown as Record<string, unknown>;
+        for (const list of calls.values()) list.length = 0;
+        run(store);
+        if (!sync) await tick();
+        const after = snapshot(store) as unknown as Record<string, unknown>;
+        for (const key of keys) {
+          const expected = Object.is(after[key], before[key])
+            ? []
+            : [[after[key], before[key]]];
+          expect(calls.get(key)).toHaveLength(expected.length);
+          calls.get(key)?.forEach(([value, previous]) => {
+            expect(value).toBe(after[key]);
+            expect(previous).toBe(before[key]);
+          });
+        }
+      }
+    },
+  );
+
+  it('hands a nested object on a cycle as the field of a whole snapshot', () => {
+    type Peer = {name: string; peer: Peer | null};
+    const store = createClassyStore({
+      a: {name: 'a', peer: null} as Peer,
+      b: {name: 'b', peer: null} as Peer,
+    });
+    store.a.peer = store.b;
+    store.b.peer = store.a;
+    const seen: unknown[] = [];
+    subscribeKey(store, 'a', (value) => seen.push(value), {sync: true});
+
+    store.b.name = 'x';
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toBe(snapshot(store).a);
+  });
+
+  it('takes no snapshot of the whole store for a write elsewhere', () => {
+    const store = createClassyStore({
+      count: 0,
+      rows: [{id: 1}, {id: 2}],
+      settings: {theme: 'dark'},
+    });
+    const seen = mock(() => {});
+    subscribeKey(store, 'count', seen, {sync: true});
+    subscribeKey(store, 'settings', seen, {sync: true});
+    const taken = spyOn(runtime, 'snapshot');
+    try {
+      store.rows[0].id = 5;
+      store.settings.theme = 'light';
+      // Each snapshot is of the watched object, none of the root.
+      expect(taken.mock.calls.length).toBeGreaterThan(0);
+      for (const [node] of taken.mock.calls) expect(node).toBe(store.settings);
+    } finally {
+      taken.mockRestore();
+    }
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses something that is not a store, with not-a-store', () => {
+    expect(() => subscribeKey({count: 0}, 'count', () => {})).toThrow(
+      '@codebelt/classy-store [not-a-store]',
+    );
   });
 });

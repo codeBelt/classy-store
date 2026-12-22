@@ -291,9 +291,10 @@ test('persistence recovers from invalid saved values and reset actually removes 
     );
   });
   await page.goto(example('persist'));
-  await expect(page.getByRole('main').getByRole('alert')).toHaveText(
-    'Could not persist preferences: parse',
-  );
+  // The preferences handle gives an invalid record up from `onError`.
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('preferences')))
+    .toBeNull();
   await expect(page.getByText('Error: parse', {exact: true})).toBeVisible();
   const slider = page.getByRole('slider', {name: 'Font size'});
   await slider.focus();

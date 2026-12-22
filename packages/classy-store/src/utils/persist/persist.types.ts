@@ -65,13 +65,16 @@ export type PersistOptions<T extends object> = {
 
   /**
    * Schema version number. Stored alongside the data.
-   * When the stored version differs from this value, `migrate` is called.
+   * A record of a lower version is passed to `migrate`, or dropped without
+   * one. A record of a higher version is not read or written over: it is
+   * reported as `persist-newer`.
    * Default: 0.
    */
   version?: number;
 
   /**
-   * Migration function. Called when the stored version does not match `version`.
+   * Migration function. Called only for a record of a lower version than
+   * `version`; a record of a higher version is reported as `persist-newer`.
    * Receives the raw parsed state and the old version number.
    * Must return the state in the current shape.
    */
@@ -101,6 +104,7 @@ export type PersistOptions<T extends object> = {
   /**
    * If true, do NOT hydrate automatically on init.
    * You must call `handle.rehydrate()` manually (e.g., in a `useEffect` for SSR).
+   * Nothing is saved until then: a handle writes only after it has read.
    * Default: false.
    */
   skipHydration?: boolean;
@@ -138,8 +142,17 @@ export type PersistOptions<T extends object> = {
    *
    * Automatic operations report errors without rejecting. Explicit save,
    * clear, and rehydrate calls also reject their promise with the original error.
+   *
+   * The handle is passed as the third argument, so that a report from the
+   * first read, which can come before `persist()` returns, can call
+   * `clear()`. Without `onError`, a report goes to `console.error` with the
+   * code `persist-failed`; an error thrown here is logged there too.
    */
-  onError?: (error: unknown, operation: PersistOperation) => void;
+  onError?: (
+    error: unknown,
+    operation: PersistOperation,
+    handle: PersistHandle,
+  ) => void;
 };
 
 /** Operation that can produce an `onError` callback invocation. */
@@ -174,10 +187,14 @@ export type PersistHandle = UtilityStatusSource<PersistStatus> & {
   /** Whether a hydration attempt has settled, including failures or skipped results. */
   readonly isHydrated: boolean;
 
-  /** Save current state after earlier writes, bypassing debounce. Rejects on failure or disposal. */
+  /**
+   * Save current state after earlier writes, bypassing debounce. Rejects on
+   * failure or disposal, before the first read has settled, and while the
+   * stored record is one this handle must not write over.
+   */
   save: () => Promise<void>;
 
-  /** Cancel auto-saves and remove data after earlier writes. Rejects on failure or disposal. */
+  /** Cancel auto-saves and remove data after earlier writes. Works at any time; afterwards the handle writes again. Rejects on failure or disposal. */
   clear: () => Promise<void>;
 
   /** Re-read after prior writes. Rejects on failure or disposal; ignores superseded reads. */

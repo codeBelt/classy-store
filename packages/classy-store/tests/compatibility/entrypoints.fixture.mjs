@@ -82,6 +82,8 @@ const persistence = persist(store, {
   },
 });
 assert.equal('unsubscribe' in persistence, false);
+// A handle writes only after it has read (decision 21).
+await persistence.rehydrate();
 await persistence.save();
 assert.equal(persistedWrites.length, 1);
 failing = true;

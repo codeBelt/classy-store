@@ -27,9 +27,11 @@ function useTrackedField(store: LifecycleStore, field: Field) {
   return useClassyStore(store)[field];
 }
 
+// A read made by an abandoned render cannot be told from one a memoized child
+// still needs, so it is kept: it costs one render at most (decision 48).
 const modes = [
-  {description: 'selector', useField: useSelectedField},
-  {description: 'auto-tracked', useField: useTrackedField},
+  {description: 'selector', useField: useSelectedField, extraRenders: 0},
+  {description: 'auto-tracked', useField: useTrackedField, extraRenders: 1},
 ];
 
 class NestedLifecycleStore extends LifecycleStore {
@@ -283,8 +285,8 @@ describe('useClassyStore lifecycle', () => {
   );
 
   test.each(modes)(
-    'discards reads from an abandoned suspended render ($description)',
-    async ({useField}) => {
+    'lets reads from an abandoned suspended render cost $extraRenders renders ($description)',
+    async ({useField, extraRenders}) => {
       const store = createClassyStore(new LifecycleStore());
       const suspension = createSuspension();
       const renderCount = mock(() => {});
@@ -320,6 +322,11 @@ describe('useClassyStore lifecycle', () => {
       renderCount.mockClear();
       await act(async () => {
         store.second = 'Abandoned branch';
+      });
+      expect(renderCount).toHaveBeenCalledTimes(extraRenders);
+      renderCount.mockClear();
+      await act(async () => {
+        store.second = 'Abandoned again';
       });
       expect(renderCount).not.toHaveBeenCalled();
       expect(container.textContent).toBe('First');

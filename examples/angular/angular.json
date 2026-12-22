@@ -53,6 +53,11 @@
         },
         "serve": {
           "builder": "@angular/build:dev-server",
+          "options": {
+            "prebundle": {
+              "exclude": ["proxy-compare"]
+            }
+          },
           "configurations": {
             "production": {
               "buildTarget": "classy-store-angular-example:build:production"

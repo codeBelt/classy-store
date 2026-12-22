@@ -81,6 +81,8 @@ describe('persist public API', () => {
         onError,
       });
       handles.push(handle);
+      // A handle writes only after it has read (decision 21).
+      await handle.rehydrate();
       store.count = 1;
       await new Promise<void>((resolve) => setTimeout(resolve, debounce + 20));
       expect(onError).toHaveBeenCalledTimes(1);
@@ -113,6 +115,8 @@ describe('persist public API', () => {
       onError,
     });
     handles.push(handle);
+    // With skipHydration, a storage event acts after the first rehydrate() (R3).
+    await handle.rehydrate();
     globalThis.dispatchEvent(
       new StorageEvent('storage', {
         key: 'tab-expiration-error',
@@ -176,6 +180,8 @@ describe('persist public API', () => {
         skipHydration: true,
       });
       handles.push(handle);
+      // A handle writes only after it has read (decision 21).
+      await handle.rehydrate();
       const issued = handle.save();
       const queued = handle[method]().catch((error: unknown) => error);
       handle.dispose();
@@ -202,6 +208,8 @@ describe('persist public API', () => {
       onError,
     });
     handles.push(handle);
+    // A handle writes only after it has read (decision 21).
+    await handle.rehydrate();
     store.count = 1;
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     store.count = 2;
@@ -256,6 +264,8 @@ describe('persist public API', () => {
         onError,
       });
       handles.push(handle);
+      // A handle writes only after it has read (decision 21).
+      if (method !== 'rehydrate') await handle.rehydrate();
       await expect(handle[method]()).rejects.toBe(failure);
       expect(onError).toHaveBeenCalledTimes(1);
       expect(handle.getSnapshot().lastError).toEqual({
@@ -344,6 +354,8 @@ describe('persist public API', () => {
       },
     });
     handles.push(handle);
+    // A handle writes only after it has read (decision 21).
+    await handle.rehydrate();
     await expect(handle.save()).rejects.toBe(failure);
     expect(handle.getSnapshot().lastError?.operation).toBe('write');
     expect(setItem).not.toHaveBeenCalled();
@@ -364,6 +376,8 @@ describe('persist public API', () => {
       skipHydration: true,
     });
     handles.push(handle);
+    // A handle writes only after it has read (decision 21).
+    await handle.rehydrate();
     const failedSave = handle.save().catch((error: unknown) => error);
     const nextSave = handle.save();
     expect(setItem).toHaveBeenCalledTimes(1);
@@ -457,8 +471,14 @@ describe('persist public API', () => {
       isDisposed: true,
       isHydrated: handle.isHydrated,
     });
-    await expect(handle.save()).rejects.toThrow('disposed');
-    await expect(handle.clear()).rejects.toThrow('disposed');
-    await expect(handle.rehydrate()).rejects.toThrow('disposed');
+    await expect(handle.save()).rejects.toThrow(
+      '@codebelt/classy-store [persist-disposed]',
+    );
+    await expect(handle.clear()).rejects.toThrow(
+      '@codebelt/classy-store [persist-disposed]',
+    );
+    await expect(handle.rehydrate()).rejects.toThrow(
+      '@codebelt/classy-store [persist-disposed]',
+    );
   });
 });

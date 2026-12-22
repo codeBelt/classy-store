@@ -27,7 +27,7 @@ const exampleTsconfig = JSON.parse(
 const requestedVersions = process.argv.slice(2);
 const versions = requestedVersions.length
   ? requestedVersions
-  : ['22.0.0', '22.2.3'];
+  : ['22.0.0', '22.3.2'];
 const browsers = (process.env.ANGULAR_BROWSERS ?? 'chromium').split(',');
 const temporaryDirectory = mkdtempSync(join(tmpdir(), 'classy-store-angular-'));
 

@@ -36,6 +36,13 @@ describe('persist async operation ordering', () => {
         state: {count: 1, tail: 2},
       });
       const events: string[] = [];
+      // Wait for a write itself, not for a fixed time: a debounced write
+      // armed after a timer of the test can fire after it on a busy machine.
+      let writeArrived = deferred<void>();
+      const nextWrite = async () => {
+        await writeArrived.promise;
+        writeArrived = deferred<void>();
+      };
       const store = createClassyStore({label: 'initial', count: 0, tail: 0});
       const handle = persist(store, {
         name: 'draft',
@@ -43,10 +50,14 @@ describe('persist async operation ordering', () => {
         syncTabs: trigger === 'storage',
         debounce,
         storage: {
-          getItem: () => saved,
+          // A synchronous first read would restore inside persist(), before
+          // the subscriber below exists; the initial read is made to wait.
+          getItem: () =>
+            trigger === 'initial' ? Promise.resolve(saved) : saved,
           setItem: (_key, value) => {
             saved = value;
             events.push('write');
+            writeArrived.resolve();
           },
           removeItem: () => {
             saved = null;
@@ -68,6 +79,12 @@ describe('persist async operation ordering', () => {
       );
       try {
         if (trigger === 'storage') {
+          // With skipHydration, a storage event acts after the first
+          // rehydrate() (R3). That read finds nothing, so the event restores.
+          const record = saved;
+          saved = null;
+          await handle.rehydrate();
+          saved = record;
           globalThis.dispatchEvent(
             new StorageEvent('storage', {key: 'draft', newValue: saved}),
           );
@@ -77,7 +94,9 @@ describe('persist async operation ordering', () => {
           await handle.hydrated;
         }
         await cleared;
-        await new Promise((resolve) => setTimeout(resolve, debounce + 5));
+        if (editAfterClear) await nextWrite();
+        // No write is expected otherwise; give a wrong one the time to arrive.
+        else await new Promise((resolve) => setTimeout(resolve, debounce + 5));
         expect(store.tail).toBe(2);
         expect(events).toEqual(editAfterClear ? ['clear', 'write'] : ['clear']);
         if (editAfterClear) {
@@ -85,7 +104,7 @@ describe('persist async operation ordering', () => {
         } else {
           expect(saved).toBeNull();
           store.label = 'next edit';
-          await new Promise((resolve) => setTimeout(resolve, debounce + 5));
+          await nextWrite();
           expect(JSON.parse(String(saved)).state.label).toBe('next edit');
         }
       } finally {
@@ -121,12 +140,13 @@ describe('persist async operation ordering', () => {
             },
             {sync: true},
           );
+          let saved: string | null = record;
           const handle = persist(store, {
             name: 'draft',
             skipHydration: trigger !== 'initial',
             syncTabs: trigger === 'storage',
             storage: {
-              getItem: () => record,
+              getItem: () => saved,
               setItem: write,
               removeItem: () => {},
             },
@@ -134,6 +154,11 @@ describe('persist async operation ordering', () => {
           handles.push(handle);
           try {
             if (trigger === 'storage') {
+              // With skipHydration, a storage event acts after the first
+              // rehydrate() (R3). That read finds nothing.
+              saved = null;
+              await handle.rehydrate();
+              saved = record;
               globalThis.dispatchEvent(
                 new StorageEvent('storage', {key: 'draft', newValue: record}),
               );
@@ -252,17 +277,23 @@ describe('persist async operation ordering', () => {
         ? subscribe(store, normalize, {sync})
         : undefined;
       const saved = JSON.stringify({version: 0, state: {count: 1, other: 2}});
+      let stored: string | null = saved;
       const setItem = mock((_key: string, _value: string) => {});
       const handle = persist(store, {
         name: 'draft',
         skipHydration: true,
         syncTabs: storageEvent,
-        storage: {getItem: () => saved, setItem, removeItem: () => {}},
+        storage: {getItem: () => stored, setItem, removeItem: () => {}},
       });
       handles.push(handle);
       stop ??= subscribe(store, normalize, {sync});
       try {
         if (storageEvent) {
+          // With skipHydration, a storage event acts after the first
+          // rehydrate() (R3). That read finds nothing.
+          stored = null;
+          await handle.rehydrate();
+          stored = saved;
           globalThis.dispatchEvent(
             new StorageEvent('storage', {key: 'draft', newValue: saved}),
           );
@@ -310,6 +341,8 @@ describe('persist async operation ordering', () => {
         onError,
       });
       handles.push(handle);
+      // A handle writes only after it has read (decision 21).
+      await handle.rehydrate();
       const first = handle.save();
       store.count = 2;
       await tick();
@@ -353,11 +386,18 @@ describe('persist async operation ordering', () => {
       skipHydration: true,
     });
     handles.push(handle);
+    // A handle writes only after it has read (decision 21).
+    await handle.rehydrate();
     const first = handle.save();
     const second = handle.save();
     handle.dispose();
     pending.resolve();
-    await Promise.all([first, expect(second).rejects.toThrow('disposed')]);
+    await Promise.all([
+      first,
+      expect(second).rejects.toThrow(
+        '@codebelt/classy-store [persist-disposed]',
+      ),
+    ]);
     expect(storage.setItem).toHaveBeenCalledTimes(1);
   });
 
@@ -381,6 +421,8 @@ describe('persist async operation ordering', () => {
       skipHydration: true,
     });
     handles.push(handle);
+    // A handle writes only after it has read (decision 21).
+    await handle.rehydrate();
     const saving = handle.save();
     const clearing = handle.clear();
     try {
@@ -480,7 +522,7 @@ describe('persist async operation ordering', () => {
 
   test('rehydrates from the result of a previously requested save', async () => {
     const pendingWrite = deferred<void>();
-    let saved = envelope(0);
+    let saved: string | null = null;
     const storage = {
       getItem: mock(() => saved),
       setItem: async (_name: string, value: string) => {
@@ -496,14 +538,63 @@ describe('persist async operation ordering', () => {
       skipHydration: true,
     });
     handles.push(handle);
+    // A handle writes only after it has read (decision 21); another writer
+    // stores an older count afterwards.
+    await handle.rehydrate();
+    saved = envelope(0);
     const saving = handle.save();
     const reading = handle.rehydrate();
     try {
-      expect(storage.getItem).not.toHaveBeenCalled();
+      expect(storage.getItem).toHaveBeenCalledTimes(1);
     } finally {
       pendingWrite.resolve();
       await Promise.all([saving, reading]);
     }
     expect(store.count).toBe(1);
+  });
+
+  test('a third write waits for the second after the first has finished', async () => {
+    const gates = [deferred<void>(), deferred<void>(), deferred<void>()];
+    const started: number[] = [];
+    const store = createClassyStore({count: 0});
+    const handle = persist(store, {
+      name: 'draft',
+      skipHydration: true,
+      storage: {
+        getItem: () => null,
+        setItem: () => {
+          const index = started.length;
+          started.push(index);
+          return gates[index].promise;
+        },
+        removeItem: () => {},
+      },
+    });
+    handles.push(handle);
+    // A handle writes only after it has read (decision 21).
+    await handle.rehydrate();
+
+    const first = handle.save();
+    const second = handle.save();
+    await tick();
+    expect(started).toEqual([0]);
+
+    gates[0].resolve();
+    await first;
+    await tick();
+    expect(started).toEqual([0, 1]);
+
+    // The second write is in flight, so the third must queue behind it.
+    const third = handle.save();
+    await tick();
+    expect(started).toEqual([0, 1]);
+
+    gates[1].resolve();
+    await second;
+    await tick();
+    expect(started).toEqual([0, 1, 2]);
+
+    gates[2].resolve();
+    await third;
   });
 });

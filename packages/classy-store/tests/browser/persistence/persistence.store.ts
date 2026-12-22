@@ -10,6 +10,7 @@ export const persistenceProbe = {
   writes: 0,
   events: 0,
   trustedEvents: 0,
+  reports: [] as string[],
   writeOnNextEvent(text: string) {
     nextEventEdit = text;
   },
@@ -34,16 +35,24 @@ window.addEventListener(
 
 export const persistence = persist(persistenceStore, {
   name: persistenceKey,
-  storage: {
-    getItem: (name) => localStorage.getItem(name),
-    setItem: (name, value) => {
-      persistenceProbe.writes++;
-      localStorage.setItem(name, value);
-    },
-    removeItem: (name) => localStorage.removeItem(name),
-  },
+  // `?raw` passes localStorage itself, so that persist can compare the
+  // storage area of an event with it; writes are then not counted.
+  storage: parameters.has('raw')
+    ? localStorage
+    : {
+        getItem: (name) => localStorage.getItem(name),
+        setItem: (name, value) => {
+          persistenceProbe.writes++;
+          localStorage.setItem(name, value);
+        },
+        removeItem: (name) => localStorage.removeItem(name),
+      },
   debounce: Number(parameters.get('debounce') ?? 0),
+  version: Number(parameters.get('version') ?? 0),
   syncTabs: true,
+  onError: (error, operation) => {
+    persistenceProbe.reports.push(`${operation}: ${(error as Error).message}`);
+  },
 });
 
 declare global {

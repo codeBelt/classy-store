@@ -23,18 +23,11 @@ export function toSvelteStore<T extends object>(
 
   return {
     subscribe(run: (value: Snapshot<T>) => void): () => void {
-      let active = true;
-      const notify = () => {
-        // Another subscriber can unsubscribe this one during notification.
-        if (active) run(snapshot(proxyStore));
-      };
+      // The core calls no subscriber removed during the same notification.
+      const notify = () => run(snapshot(proxyStore));
       // Subscribe before the initial callback so its mutations are observed too.
       // Svelte requires synchronous delivery; ordinary core subscribers still batch.
-      const unsubscribeCore = coreSubscribe(proxyStore, notify, {sync: true});
-      const unsubscribe = () => {
-        active = false;
-        unsubscribeCore();
-      };
+      const unsubscribe = coreSubscribe(proxyStore, notify, {sync: true});
 
       try {
         notify();

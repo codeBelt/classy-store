@@ -11,11 +11,11 @@
   },
   "dependencies": {
     "@codebelt/classy-store": "workspace:*",
-    "vue": "3.5.45"
+    "vue": "3.5.48"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "6.0.11",
-    "typescript": "^5.7.0",
+    "typescript": "^6.0.3",
     "vite": "8.3.8",
     "vue-tsc": "3.3.14"
   }

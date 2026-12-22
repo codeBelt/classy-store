@@ -1,2 +1,7 @@
-export type {ReactiveMap, ReactiveSet} from './collections';
+export type {
+  ReactiveMap,
+  ReactiveMapSnapshot,
+  ReactiveSet,
+  ReactiveSetSnapshot,
+} from './collections';
 export {reactiveMap, reactiveSet} from './collections';

@@ -9,7 +9,7 @@ The [typed context example](./REACT_SCOPING.md) provides a complete provider pat
 
 Import hydration preparation from `@codebelt/classy-store/react/server` in server code and client modules. This entry does not import React hooks. The separate `@codebelt/classy-store/react` hooks entry is marked `use client`. The [Next.js App Router guide](./REACT_NEXT.md) explains where to construct stores and how to cross that boundary with initial data.
 
-Call `prepareStoreForHydration(store)` after initializing the store with the data used to render the page, on both the server and client. It captures that initial snapshot before persistence or other live updates begin. `useClassyStore` and hooks returned by `createStoreHook` read that snapshot during server rendering and client hydration, then read the current live store. React requires the initial server and client data to match. [React's external-store SSR guidance](https://react.dev/reference/react/useSyncExternalStore#adding-support-for-server-rendering)
+Call `prepareStoreForHydration(store)` after initializing the store with the data used to render the page, on both the server and client. It captures that initial snapshot before `persist()` or other live updates begin: on the client, call it before `persist(store)`, because with a synchronous storage `persist()` restores the stored record before it returns. `useClassyStore` and hooks returned by `createStoreHook` read that snapshot during server rendering and client hydration, then read the current live store. React requires the initial server and client data to match. [React's external-store SSR guidance](https://react.dev/reference/react/useSyncExternalStore#adding-support-for-server-rendering)
 
 ## Initialize from request data
 
@@ -117,4 +117,4 @@ For example, suppose the server renders `Server: 1` and persistence restores `Sa
 
 Client-only apps need no preparation. `createRoot` reads current state even for a prepared store. Unprepared stores retain the existing behavior of reading current state for server rendering and hydration, so keep them unchanged until every consumer hydrates if you do not use preparation. Neither preparation nor hydration resets the live store; `snapshot(store)` continues to return current data.
 
-React subscriptions notify synchronously by default, including after hydration. Ordinary `subscribe(store, listener)` callbacks remain batched. The React hooks do not have a `sync` option. A normal sequence of mutations in an event can be batched into one React commit, but selectors may run after each mutation; this is not a transaction API.
+React subscriptions notify synchronously by default, including after hydration. Ordinary `subscribe(store, listener)` callbacks remain batched. The React hooks do not have a `sync` option. A store method or array operation is one transaction and notifies React once. Direct writes outside a method each notify React, which can still batch them into one commit.
