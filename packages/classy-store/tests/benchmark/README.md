@@ -95,6 +95,12 @@ A forwarding Proxy is about ten times slower on V8 than on JavaScriptCore, so
 the same library gives different ratios on the two engines, and each engine has
 its own limits.
 
+The limits hold for the Bun version CI pins (`bun-version` in
+`.github/workflows/ci.yml`, 1.4.4). Bun 1.5.0 writes through a forwarding Proxy
+about three times faster, so there the `write` ratio is about 4.8 and over its
+limit, although a store write itself is no slower. Run `--check` with the
+pinned version.
+
 ## Files
 
 - [`baseline.json`](./baseline.json) holds the figures later changes are

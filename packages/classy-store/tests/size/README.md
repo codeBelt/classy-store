@@ -20,7 +20,10 @@ bun run size --update-baseline     # also record the sizes in baseline.json
 - Every export of both entries is kept, so this is the most an application
   pays. One that imports less may ship less.
 
-The numbers repeat exactly for a given Bun version and source.
+The numbers repeat exactly for a given Bun version and source. Bun 1.5.0 gives
+figures about 45 bytes lower than 1.4.4 for the same build, so take a figure
+that goes into a budget with the version CI pins (`bun-version` in
+`.github/workflows/ci.yml`). The last line of the report names the version.
 
 ## Files
 

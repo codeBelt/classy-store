@@ -19,9 +19,9 @@ flowchart TB
     storeFn["createClassyStore(instance)"]
     SetTrap["SET trap: forward write → bump version → notify subscribers"]
     GetTrap["GET trap: return value, bind methods, reuse nested proxies, memoize getters"]
-    DeleteTrap["DELETE trap: same as SET"]
+    DeleteTrap["DELETE trap: same as SET; a missing key is silent"]
     Batch["queueMicrotask: coalesce synchronous mutations → 1 notification"]
-    SyncNotify["sync listeners: notify immediately per mutation"]
+    SyncNotify["sync listeners: notify once per transaction or direct write"]
     DeepProxy["Ownership graph: one node per reactive object"]
   end
 
@@ -81,14 +81,10 @@ packages/classy-store/
 │   │   ├── core.ts                      # Write proxies, subscriptions, computed getters
 │   │   ├── core.types.ts                # Computed dependency types
 │   │   ├── ownership.ts                 # Shared nodes, parent links, detached subtrees
-│   │   ├── core.computed.test.ts        # Write-proxy getter memoization
-│   │   ├── core.transactions.test.ts    # One notification per method or array call
-│   │   ├── core.snapshotValues.test.ts  # Snapshots kept in a store; identity helpers
-│   │   ├── core.fuzz.test.ts            # Seeded randomized differential test
-│   │   └── core.ownership.test.ts       # Child ownership and subscription cleanup
+│   │   └── core*.test.ts                # One file per subject, with a seeded differential test
 │   ├── snapshot/
 │   │   ├── snapshot.ts                  # Immutable snapshots and structural sharing
-│   │   └── snapshot.computed.test.ts    # Snapshot getter memoization
+│   │   └── snapshot*.test.ts            # Snapshots, their getters, cycles
 │   ├── collections/
 │   │   ├── index.ts                     # Public collections entry
 │   │   └── collections.ts               # ReactiveMap and ReactiveSet
@@ -115,20 +111,26 @@ packages/classy-store/
 │       ├── persist/
 │       │   ├── persist.ts               # Storage queue, hydration, transforms, tab sync
 │       │   ├── persist.types.ts         # Public persistence options, status, and handle
-│       │   └── persist.*.test.ts        # API, concurrency, and error regressions
+│       │   └── persist*.test.ts         # One file per subject
 │       ├── history/                     # Undo/redo and status
 │       ├── devtools/                    # Redux DevTools integration
 │       ├── subscribe-key/               # Single-property subscriptions
 │       ├── equality/                    # shallowEqual
 │       ├── utilityStatus/               # Internal framework-neutral status source
-│       ├── cloneSnapshot/               # Internal snapshot cloning
+│       ├── cloneSnapshot/               # The restore that persist, history and devtools share
 │       └── internal/                    # Proxy and property helpers
 ├── tests/
 │   ├── browser/                         # Real input, hydration, and persistence tests
 │   ├── compatibility/                   # Packed-library React version matrix
+│   ├── frameworkCompatibility/          # Packed-library Vue and Svelte versions
+│   ├── angularCompatibility/            # Packed library in an Angular CLI build
 │   ├── compiler/                        # Compiled consumer fixtures and regressions
 │   ├── scoping/                         # Provider isolation, lifecycle, and SSR
 │   ├── next/                            # Packed Next.js boundaries and navigation
+│   ├── benchmark/                       # Per-operation timings against recorded limits
+│   ├── size/                            # Gzipped size per entry against its budget
+│   ├── mutation/                        # Mutation run over the core files
+│   ├── floor/                           # Tests of the guard behind CONSTRAINTS.md
 │   ├── memory/                          # Heap snapshots and retention checks
 │   └── performance/                     # Form and list benchmarks
 ├── tsdown.config.ts                     # Published entry points and bundle settings
@@ -146,7 +148,7 @@ The [interactive examples](/examples/) run in the documentation site. Their Reac
 
 ### Overview
 
-The `createClassyStore()` function wraps a class instance in an ES6 Proxy. Assignments and deletions through that proxy, including array operations and supported nested state, are intercepted. Raw-object writes and descriptor changes bypass these traps. Subscribers are batched by default into one microtask notification, while React, Vue, Svelte, Solid, and Angular use the synchronous path.
+The `createClassyStore()` function wraps a class instance in an ES6 Proxy. Assignments and deletions through that proxy, including array operations and supported nested state, are intercepted. `Object.defineProperty` through it is a write too. Only a write to the raw object behind it bypasses these traps. Subscribers are batched by default into one microtask notification, while React, Vue, Svelte, Solid, and Angular use the synchronous path.
 
 ### Data Flow: Mutation → Notification
 
@@ -218,9 +220,9 @@ Array operations like `push()` trigger multiple SET traps (element + length). Fo
 ```
 store.items.push('a')                  // initially empty array
   → SET index 0, increment owner versions, deliver synchronous notifications
-  → add owners with batched listeners to pendingNotifications, queue one microtask
+  → add owners with batched listeners to pendingBatched, queue one microtask
   → SET length, already updated by the index write, skip the equal value
-  → flushNotifications delivers the batched callbacks
+  → flushBatched delivers the batched callbacks
 ```
 
 Subscribers opt into immediate timing with `{sync: true}`. A direct write delivers once per matching registration after version propagation; two successive direct writes deliver twice. React's store-reading hooks use this timing so `useSyncExternalStore` can observe a controlled input's new value during its event, and React schedules the renders.
@@ -342,10 +344,10 @@ Snapshot v1:                    Snapshot v2 (after user.name = 'Bob'):
 
 ### Getter Evaluation (Memoized)
 
-Snapshots preserve the prototype chain and install lazy-memoizing getters on each snapshot object. Getter results are cached at two levels:
+A snapshot is created from one derived prototype per class, which inherits from the class prototype and carries a memoizing accessor for each getter. Getter results are cached at two levels:
 
 1. **Per-snapshot cache** — repeated access to the same getter on the same snapshot returns the identical reference.
-2. **Cross-snapshot cache** — if the properties the getter reads are structurally the same across snapshots (via reference equality from structural sharing), the previous result is returned.
+2. **Cross-snapshot cache** — if the properties the getter reads are structurally the same across snapshots (via reference equality from structural sharing), the previous result is returned. A result that is a function or `this`, or that holds one or an accessor in plain objects and arrays, could read `this` later, so it is kept for its own snapshot only (`readsLater()`).
 
 ```typescript
 class Store {
@@ -390,7 +392,7 @@ flowchart TD
 
 **One kind of dependency.** A getter records each property of its own node that it reads, once per run, in the order of the first read: what the property gave, and the version of the store node that value is, or -1 when it is not one. A plain value, a child's proxy, another getter's result and a property that was missing are all recorded this way; a missing property is a value of its own, so a getter that reads an absent field is memoized like any other. A read on another node is not recorded, because a write below a child bumps the child's version. `key in this` is recorded as a read of the key, which also tells whether the key is there; a key with a getter is not recorded, because removing the getter clears the node's cache. Listing the keys of `this` (`Object.keys`, `for...in`, a spread) records a reserved key whose value is the node's key counter, which the `set`, `defineProperty` and `deleteProperty` traps move when an own key is added or removed, when a definition changes whether a key is enumerable, and when a list gets shorter. An own-property check (`Object.hasOwn`, `getOwnPropertyDescriptor`) is not recorded in 1.0. Outside a getter the `has` and `ownKeys` traps answer what the raw object answers.
 
-**The stamp.** Each cached entry keeps the version its node had when the entry was last found valid. A write anywhere below a node bumps the node's version, so a read at the same version returns the cached value without looking at a dependency. The stamp is taken before the body runs, so a getter that writes its own node is checked again at the next read.
+**The stamp.** Each cached entry keeps the version its node had when the entry was last found valid. A write anywhere below a node bumps the node's version, so a read at the same version returns the cached value without looking at a dependency. The stamp is taken before the body runs, so the cache never vouches for more than the body saw. A write to the getter's own node while it runs throws `[getter-write]`.
 
 **Validation.** At a new version the dependencies are read again, in order, as the `get` trap would read them, and compared by value and by version. The first difference ends the check, so a getter that the last run reached only through it is not run. A dependency on another getter brings that getter up to date through its own cache, which may run its body. An outer getter runs again only when the inner one gives a different value, or the same store node at a new version. Each getter is checked at most once per version, so getters arranged as a diamond cost one check each, not one per path.
 
@@ -485,7 +487,7 @@ sequenceDiagram
 const name = useClassyStore(formStore, (state) => state.name);
 ```
 
-The hook always calls the core `subscribe()` with `{sync: true}`. Ordinary listeners still batch with `queueMicrotask`. This timing is independent of React's own render scheduling and does not provide atomic transactions across several writes.
+The hook always calls the core `subscribe()` with `{sync: true}`. Ordinary listeners still batch with `queueMicrotask`. This timing is independent of React's own render scheduling and does not provide atomic transactions across several writes made directly; a store method and `batch()` do.
 
 ### Mode 2: Auto-tracked (selectorless)
 
@@ -613,7 +615,7 @@ No special handling is needed — three mechanisms in the existing design make i
 
 1. **Methods** — The GET trap uses `Reflect.get(target, prop)`, which naturally walks the JavaScript prototype chain. Methods from any ancestor class are found and bound to the proxy, so `this` mutations inside inherited methods go through the SET trap. **Important:** an arrow function property (`increment = () => {}`) binds `this` when the field is initialised, and `.bind()` cannot change it. In a class wrapped with `createClassyStore(new X())` that `this` is the raw instance, so the arrow function's writes bypass the proxy. `ClassyStore` changes which object that is: its constructor is `function () { return createClassyStore(this); }`, and JavaScript runs a subclass's field initialisers and constructor body after `super()` returns, with whatever `super()` returned as `this`. So every field, arrow function and callback the constructor starts holds the store, under every compiler's form of class fields: a definition through the store is a write, and an assignment goes through the SET trap. An arrow-function field is then an own field holding a function, so a read through the store hands out the store's method of it, one transaction per call; the base class has no rule of its own for functions.
 
-2. **Getters** — the table per prototype records the nearest prototype that holds an accessor for each key, so a nearer data field shadows a base getter. The write proxy evaluates a getter when that prototype still defines one. For snapshots, `installMemoizedGetters()` visits the instance and its prototypes in order, so a nearer data field or accessor shadows a base getter with the same key.
+2. **Getters** — the table per prototype records the nearest prototype that holds an accessor for each key, so a nearer data field shadows a base getter. The write proxy evaluates a getter when that prototype still defines one. For snapshots, `deriveSnapshotPrototype()` visits the class prototypes in order, so a nearer accessor shadows a base getter with the same key, and `installOwnGetter()` handles an accessor of the object itself; an own data field of the snapshot shadows both.
 
 3. **Snapshot prototype** — for each class prototype that has a getter, `snapshot.ts` makes one object, once, that inherits from it and carries a memoizing accessor for each getter of the class and its parents; a snapshot is created from that object, and from the class prototype itself when the class has no getter. So `snapshot(store) instanceof DerivedClass` is `true`, the class getters are not own keys of a snapshot, and a snapshot costs nothing per getter. The accessor is shared by every snapshot of the class, so it finds the snapshot and its live node from `this` at each run, and asks the class for its getter then, so a getter redefined on the class is the one that runs. A tracked read in a React component runs it on proxy-compare's copy of the snapshot, which is registered as standing for the snapshot, so a tracked and a plain read share one cached result. A mutable copy for undo or a restore is created from the class prototype, not the derived one. An own accessor of an object literal is installed on the snapshot in the place the object lists it.
 

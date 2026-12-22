@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What This Library Is
 
-`@codebelt/classy-store` is a class-based reactive state management library (core about 5.4 KB minified and gzipped; about 7.1 KB with the React hooks) for React, Vue, Svelte, Solid, and Angular. You define state as a plain TypeScript class, wrap it with `createClassyStore()`, and get a reactive proxy back. Class getters become automatically memoized computed values. ES6 Proxy intercepts mutations and notifies subscribers through immutable snapshots with structural sharing: framework bindings synchronously, ordinary subscribers batched via `queueMicrotask`.
+`@codebelt/classy-store` is a class-based reactive state management library (core about 5.5 KB minified and gzipped; about 7.1 KB with the React hooks) for React, Vue, Svelte, Solid, and Angular. You define state as a plain TypeScript class, wrap it with `createClassyStore()`, and get a reactive proxy back. Class getters become automatically memoized computed values. ES6 Proxy intercepts mutations and notifies subscribers through immutable snapshots with structural sharing: framework bindings synchronously, ordinary subscribers batched via `queueMicrotask`.
 
 ## Monorepo Layout
 
@@ -60,7 +60,7 @@ bun run lint         # Check with Biome linter
 bun run lint:fix     # Auto-fix Biome lint issues
 bun run typecheck    # TypeScript type check without emit
 bun run check:package  # Build, then publint + arethetypeswrong on the packed tarball
-bun run checkall     # lint + test + typecheck (full CI check)
+bun run checkall     # lint:fix (rewrites files) + test + typecheck; CI runs the other checks below too
 
 bun run test:coverage   # Unit tests; fails if a source file is below 100% of lines or functions
 bun run check:floor     # Diff-scoped guard for the floor in CONSTRAINTS.md

@@ -6,8 +6,10 @@ description: "Install Classy Store, create a store, and read it in a React compo
 ## Installation
 
 ```bash
-bun add @codebelt/classy-store
+npm install @codebelt/classy-store
 ```
+
+Or `pnpm add`, `yarn add` or `bun add`.
 
 Parcel needs [one setting](./API_REFERENCE.md#package-entry-points) to resolve imports such as `@codebelt/classy-store/react`.
 
@@ -28,12 +30,13 @@ export class Counter {
 ### 2. Create a reactive store
 
 ```ts title="stores.ts"
-import {createClassyStore, snapshot} from '@codebelt/classy-store';
+import {createClassyStore} from '@codebelt/classy-store';
 import {Counter} from './counter';
 
 export const counter = createClassyStore(new Counter());
-snapshot(counter).count; // 0
 ```
+
+`counter` is a `Counter` that tells its subscribers about every change. Call its methods and set its fields as on any object, from anywhere in the app.
 
 ### 3. Use in React components
 
@@ -46,6 +49,21 @@ export function CounterButton() {
   return <button onClick={() => counter.increment()}>{count}</button>;
 }
 ```
+
+```tsx title="App.tsx"
+import {CounterButton} from './CounterButton';
+
+export function App() {
+  return (
+    <>
+      <CounterButton />
+      <CounterButton />
+    </>
+  );
+}
+```
+
+Both buttons show the same count, and a click on either updates both. Outside a component, read the state with [`snapshot(counter).count`](./API_REFERENCE.md#snapshotstore) and follow it with [`subscribe()`](./API_REFERENCE.md#subscribestore-callback-options).
 
 This shared instance is for a client-only app. For SSR or independent subtrees, [scope the store](./REACT_SCOPING.md) to a request or provider.
 

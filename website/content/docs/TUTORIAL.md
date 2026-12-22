@@ -638,6 +638,22 @@ A function an object holds in its own field is a method too, when you read it th
 
 A class is told by its `prototype`, which a class has read-only. A constructor written as a `function`, or a class compiled to ES5 with a writable `prototype`, is a method: read through the store, its static members are missing and `instanceof` against what you read is false, though `new store.Ctor()` still builds a `Ctor` and leaves the store alone. Hold such a constructor outside the store, or freeze it.
 
+A function with properties of its own loses them on a read through the store, because the store hands out a method and not the function. A debounced function is the usual case:
+
+```ts
+class Draft extends ClassyStore {
+  text = '';
+  // Frozen, so it is data and handed out as it is, with its `cancel()`.
+  save = Object.freeze(debounce(() => send(this.text), 300));
+
+  close() {
+    this.save.cancel(); // without Object.freeze: `cancel` is not a function
+  }
+}
+```
+
+`snapshot(store).save` is the function as you wrote it, too.
+
 The store never changes your objects. The object you passed in and every snapshot hold each function as you wrote it. Only a read through the store hands out the method.
 
 So a function read through the store is not the function you stored: `store.onSave === cb` is false, and `store.onSave === store.onSave` is true. Compare on a snapshot: `snapshot(store).onSave === cb`.
@@ -654,7 +670,7 @@ A class that uses an arrow-function field and does not extend `ClassyStore` writ
 
 ### Keep computed getters pure
 
-Compute getters from explicit store property reads. Changes to `Date.now()`, random values, or external variables do not invalidate a cached getter. In-place mutation of opaque values does not invalidate it either. If time affects a computed value, store a timestamp and update that field explicitly. A getter must not write to the store it reads: a write to its own object while it runs, such as `this.cache ??= …` or a call to a method that writes `this`, throws a `TypeError` with the code [`getter-write`](./ERRORS.md#getter-write). The getter's own memoization is the cache. A getter records only what it reads from its own object, so one that reads another store or a static field is not recomputed when that changes; hold the other store as a field and read it through `this`. A getter that asks `key in this` or lists the keys of `this` runs again when a key is added or deleted; an own-property check such as `Object.hasOwn(this, key)` is not tracked, so use `in`. For dynamic keys, put the fields in a plain record and read that record explicitly:
+Compute getters from explicit store property reads. Changes to `Date.now()`, random values, or external variables do not invalidate a cached getter. In-place mutation of opaque values does not invalidate it either. If time affects a computed value, store a timestamp and update that field explicitly. A getter runs on snapshots as well, where `this` is frozen: copy a list before you sort or reverse it, `[...this.items].sort()` or `this.items.toSorted()`, because `this.items.sort()` throws there. A method on a snapshot is the plain function, not bound, so pass `(item) => this.format(item)` to `map()`, not `this.format`. A getter must not write to the store it reads: a write to its own object while it runs, such as `this.cache ??= …` or a call to a method that writes `this`, throws a `TypeError` with the code [`getter-write`](./ERRORS.md#getter-write). The getter's own memoization is the cache. A getter records only what it reads from its own object, so one that reads another store or a static field is not recomputed when that changes; hold the other store as a field and read it through `this`. A getter that asks `key in this` or lists the keys of `this` runs again when a key is added or deleted; an own-property check such as `Object.hasOwn(this, key)` is not tracked, so use `in`. For dynamic keys, put the fields in a plain record and read that record explicitly:
 
 ```ts
 class FormStore {
@@ -756,7 +772,7 @@ To keep a reference that follows later edits, store the live object or its id in
 
 ### Snapshots carry data, getters stay on the class
 
-A snapshot lists the data fields its store lists, and no more. The getters of a class are not own keys of a snapshot: each snapshot is an instance of the class, created from one object per class that inherits from the class prototype and carries a memoized accessor for each getter. So `snap.total` reads the computed value, while `Object.keys(snapshot)`, object spread, `JSON.stringify(snapshot)` and `structuredClone(snapshot)` carry the data only, as they do for the live store. Name a computed value when you need it in a copy: `{...snap, total: snap.total}`. TypeScript does not catch this: `{...snap}.total` type-checks and is `undefined`, as it is for any class instance.
+A snapshot lists the data fields its store lists, and no more. The getters of a class are not own keys of a snapshot: each snapshot is an instance of the class, created from one object per class that inherits from the class prototype and carries a memoized accessor for each getter. So `snap.total` reads the computed value, while `Object.keys(snapshot)`, object spread, `JSON.stringify(snapshot)` and `structuredClone(snapshot)` carry the data only. The first three do the same on the live store; `structuredClone(store)` throws a `DataCloneError`, because the store is a proxy, and so does a value a component read through `useClassyStore(store)`. Clone a snapshot. Name a computed value when you need it in a copy: `{...snap, total: snap.total}`. TypeScript does not catch this: `{...snap}.total` type-checks and is `undefined`, as it is for any class instance.
 
 A getter of an object literal, `{count: 1, get double() {…}}`, is an own key of the store, and stays an own accessor of the snapshot, listed where the store lists it, so a spread and `JSON.stringify` carry its value.
 

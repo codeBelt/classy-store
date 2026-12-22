@@ -22,7 +22,7 @@ its own commit, after reading the change.
 `bunfig.toml` sets `exact = true`, so `bun add` records exact versions too.
 
 CI runs `bun audit` on the lockfile. The step reports advisories and does not
-fail the run: the development dependencies carry advisories that cannot
+fail the run: an advisory in a development dependency cannot
 reach a consumer, because the published tarball holds only the compiled
 `dist` and imports nothing but `proxy-compare` and the framework peers.
 

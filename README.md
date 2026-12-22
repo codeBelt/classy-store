@@ -62,9 +62,24 @@ function AddButton() {
 }
 ```
 
-Use prototype methods such as `add()` for actions. Arrow-function fields capture
-the original instance, so their writes can bypass reactivity. Mutate through the
-store proxy and read render data through the hook.
+Use prototype methods such as `add()` for actions. To write actions as
+arrow-function fields, extend `ClassyStore`: in a plain class such a field
+captures the original instance, and its writes bypass reactivity.
+
+```ts
+import {ClassyStore} from '@codebelt/classy-store';
+
+class TimerStore extends ClassyStore {
+  seconds = 0;
+  tick = () => {
+    this.seconds++;
+  };
+}
+
+export const timerStore = new TimerStore(); // already a store
+```
+
+Mutate through the store and read render data through the hook.
 
 Nested plain objects, arrays, and the library's reactive collections support deep
 updates. Native `Date`, `Map`, `Set`, frozen objects, and other nested class instances
@@ -78,6 +93,7 @@ property reads; changes to time or external variables do not invalidate their ca
 | What you need                                            | API                                                                                   |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | Create shared state from a class or object               | `createClassyStore(instance)`                                                         |
+| Create a store from a class with arrow-function actions  | `class MyStore extends ClassyStore`, then `new MyStore()`                             |
 | Render store data in React                               | `useClassyStore(store)` or `useClassyStore(store, selector)`                          |
 | Create a store owned by a component                      | `useLocalStore(factory)`                                                              |
 | Bind a reusable hook to an existing store                | `createStoreHook(store)`                                                              |

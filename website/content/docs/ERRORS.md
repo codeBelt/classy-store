@@ -82,9 +82,10 @@ nothing. For a value that follows other fields, a getter is often simpler.
 before the function is called, so nothing is written. `batch()` groups only
 the writes made before its callback returns, and an `async` function returns
 at its first `await`: the writes after it would each notify on their own,
-after `batch()` returned. TypeScript refuses such a callback already; this
-check catches one held under a type that hides it, such as `() => void`, or
-passed from JavaScript.
+after `batch()` returned. An `async` method read from a store is refused the
+same way. TypeScript refuses such a callback already; this check catches one
+held under a type that hides it, such as `() => void`, or passed from
+JavaScript.
 
 Make the writes in two synchronous steps, and await between them:
 
@@ -288,4 +289,10 @@ warning for some of them can arrive in a later 1.x release.
   `this.hasOwnProperty(key)` or `Object.getOwnPropertyDescriptor(this, key)`.
   It is not tracked, so the getter does not see a key that is added or
   deleted later. Use `key in this`.
+- A `#private` field. It is never state: a write to it notifies no one, no
+  snapshot has it, and a getter that reads it is not recomputed. Use a
+  TypeScript `private` field.
+- A function with properties of its own, such as `cancel()` on a debounced
+  function, read through the store. The store hands out a method, which has
+  none of them. Freeze the function, or read it from a snapshot.
 - A prototype changed after its first read through a store.

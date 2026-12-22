@@ -157,8 +157,10 @@ const filtered = useClassyStore(myStore, (state) => state.filtered);
 
 When a dependency changes, a getter can produce a new object or array with equal
 contents; custom equality can still help there. Keep getters pure and based on
-explicit store property reads. Time, external variables, and property enumeration
-alone do not invalidate their dependency cache. A getter must not write to the
+explicit store property reads. Time and external variables
+do not invalidate their dependency cache. Listing the keys of `this` and
+`key in this` are tracked; an own-property check such as
+`Object.hasOwn(this, key)` is not, so use `in`. A getter must not write to the
 store it reads: a write to its own object while it runs throws
 [`getter-write`](./ERRORS.md#getter-write). To derive from another store, hold
 that store as a field and read it through `this`; a getter that reads another

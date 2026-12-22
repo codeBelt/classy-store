@@ -178,12 +178,12 @@ subscribeKey(cartStore, 'coupon', (coupon, prev) => {
 
 ## subscribeKey vs subscribe
 
-|                 | `subscribe()`                    | `subscribeKey()`                                               |
-| --------------- | -------------------------------- | -------------------------------------------------------------- |
-| Fires on        | Batched store changes by default | Changed watched snapshot value after a notification            |
-| Callback args   | `()` (no arguments)              | `(value, previousValue)`                                       |
-| Use case        | General side effects             | Property-specific reactions                                    |
-| Additional work | Invoke listeners                 | Read a snapshot and compare the watched value per notification |
+|                 | `subscribe()`                    | `subscribeKey()`                                      |
+| --------------- | -------------------------------- | ----------------------------------------------------- |
+| Fires on        | Batched store changes by default | Changed watched snapshot value after a notification   |
+| Callback args   | `()` (no arguments)              | `(value, previousValue)`                              |
+| Use case        | General side effects             | Property-specific reactions                           |
+| Additional work | Invoke listeners                 | Read that key's value and compare it per notification |
 
 Use `subscribe()` when you need to react to any change. Use `subscribeKey()` when you only care about one property and want to avoid running your callback unnecessarily.
 
