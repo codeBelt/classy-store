@@ -770,7 +770,7 @@ Likewise, a plain loop with a thousand direct writes sends a thousand synchronou
 
 ### Auto-tracked references
 
-Each render gets its own read set. This keeps a suspended or abandoned render from changing the committed component's dependencies, and allows conditional reads to start from current store state. A shared proxy cache preserves unchanged tracked references across parent re-renders. Raw `snapshot(store)` caching and structural sharing are unchanged.
+Tracked references are stable: an unchanged object is the same tracked value on the next render, so `memo` and hook dependencies work. The reads are kept with it. Whatever reads the value later, such as a row that opens, a `useMemo`, or a child under a pending transition, adds to what the component follows, and the component renders again if that property has changed in the meantime. A read made by a render that React abandoned is kept too, and can cost one extra render. Raw `snapshot(store)` caching and structural sharing are unchanged.
 
 ### Snapshot caching
 

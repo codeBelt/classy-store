@@ -107,7 +107,7 @@ packages/classy-store/
 │   │       │   ├── hydrationSnapshots/  # Shared captured snapshots, held by weak keys
 │   │       │   ├── snapshotTargetCache/ # Shared tracking targets
 │   │       │   ├── trackedProxyCache/   # Tells the store which snapshot a tracking proxy wraps
-│   │       │   └── trackingReadMap/     # Render-local and committed dependency reads
+│   │       │   └── trackingReadMap/     # The reads of a hook, by snapshot object
 │   │       ├── testHelpers/            # React fixtures
 │   │       └── react.*.test.tsx         # Integration tests grouped by behavior
 │   └── utils/
@@ -495,9 +495,11 @@ const snap = useClassyStore(myStore);
 // snap.user.name — tracked
 ```
 
-Each render creates its own `affected` map and raw-snapshot getter; the hook retains a proxy cache across renders. `useSyncExternalStore` receives a cached raw snapshot: unchanged tracked values return the previous snapshot for that render. After reading it, the hook wraps the snapshot with `createProxy` to record the component's property reads.
+Each render creates its own raw-snapshot getter; the hook retains one `TrackingReadMap` and one proxy cache across renders. `useSyncExternalStore` receives a cached raw snapshot: unchanged tracked values return the previous snapshot for that render. After reading it, the hook wraps the snapshot with `createProxy` to record the component's property reads.
 
-A parent re-render starts from current store data and a render-local `TrackingReadMap`. It lazily copies committed operation records for reused immutable snapshot objects, including structurally shared children. This retains reads skipped by React Compiler or manual memoization. Sets are copied before recording new reads, so suspended and abandoned renders cannot change committed dependencies. An effect publishes only committed reads into a WeakMap; old snapshot objects can be collected without retaining a chain of prior render maps.
+The `TrackingReadMap` holds the reads by the snapshot object they were made on, in weak keys. All renders of the hook share it because they share the tracking proxies: a memoized calculation, or a child that was not rendered again, reads through a proxy an earlier render handed out. A new snapshot object starts with no reads, so a conditional read is dropped when its object changes. A suspended or abandoned render leaves its reads behind, which can cost one render.
+
+When a store change touches nothing that was read, the component keeps showing the older snapshot. A read made on that snapshot later can be of a property that has changed since. While the committed render is behind the store, the map therefore asks React, in a microtask, to compare the snapshots once more after a read.
 
 The adapter follows the operation-record/Set layout of the pinned `proxy-compare` 3 dependency without hardcoding its private field names. Compiled regressions cover value reads, `in`, `Object.hasOwn`, and key enumeration. Reused snapshot objects conservatively retain prior committed dependencies, so changing a conditional branch may cause an extra render before that object's identity changes. Explicit selectors provide selected-value equality when stricter filtering is needed.
 

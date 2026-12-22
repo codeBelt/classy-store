@@ -157,6 +157,12 @@ describe('useClassyStore update consistency', () => {
     await act(async () => {
       store.node.second = 'Discarded branch';
     });
+    // The abandoned read was kept: one render, then none (decision 48).
+    expect(attempts).toHaveBeenCalledTimes(1);
+    attempts.mockClear();
+    await act(async () => {
+      store.node.second = 'Discarded again';
+    });
     expect(attempts).not.toHaveBeenCalled();
     await act(async () => {
       store.node.first = 'Still current';

@@ -1,15 +1,16 @@
 import {afterEach, describe, expect, mock, test} from 'bun:test';
 import {createClassyStore, type Snapshot} from '@codebelt/classy-store';
 import {prepareStoreForHydration} from '@codebelt/classy-store/react/server';
-import {type ReactNode, Suspense, startTransition} from 'react';
+import {type ReactNode, StrictMode, Suspense, startTransition} from 'react';
 import {createRoot, hydrateRoot, type Root} from 'react-dom/client';
 import {renderToString} from 'react-dom/server';
 import {QaHydrationTracked} from './fixtures/qaHydrationTracked/QaHydrationTracked';
 import {QaOpaqueDerivation} from './fixtures/qaOpaqueDerivation/QaOpaqueDerivation';
 import {QaReflectiveReads} from './fixtures/qaReflectiveReads/QaReflectiveReads';
 import {QaSelectorTransition} from './fixtures/qaSelectorTransition/QaSelectorTransition';
+import {QaTrackedList} from './fixtures/qaTrackedList/QaTrackedList';
 import {QaTrackedTransition} from './fixtures/qaTrackedTransition/QaTrackedTransition';
-import type {QaGate, QaStore} from './qa.types';
+import type {QaGate, QaListStore, QaStore} from './qa.types';
 import {act} from './reactAct';
 
 const mounted = new Map<Root, HTMLDivElement>();
@@ -86,6 +87,46 @@ describe('compiled consumer tracking and hydration', () => {
     expect(container.textContent).toBe('parent:CHANGED:1');
   });
 
+  // The compiler caches the mapped list, so a second render pass reads no row.
+  for (const strict of [true, false]) {
+    test(`follows the rows of a list${strict ? ' in StrictMode' : ''}`, async () => {
+      const store = createClassyStore<QaListStore>({
+        hits: 0,
+        rows: [
+          {id: 1, label: 'one', detail: 'old'},
+          {id: 2, label: 'two', detail: 'old'},
+        ],
+      });
+      const list = <QaTrackedList store={store} />;
+      const {container} = mount(
+        strict ? <StrictMode>{list}</StrictMode> : list,
+      );
+      expect(container.textContent).toBe('0:2:one,two,');
+      await act(async () => {
+        store.rows[0].label = 'EDITED';
+      });
+      expect(container.textContent).toBe('0:2:EDITED,two,');
+
+      // A row that opens shows a field that changed while nothing read it,
+      // and follows it after its parent has rendered again.
+      await act(async () => {
+        store.rows[1].detail = 'NEW';
+      });
+      await act(async () => container.querySelectorAll('button')[1].click());
+      expect(container.textContent).toBe('0:2:EDITED,two=NEW,');
+      await act(async () => {
+        store.hits++;
+      });
+      await act(async () => {
+        store.rows[0].detail = 'UNREAD';
+      });
+      await act(async () => {
+        store.rows[1].detail = 'NEWER';
+      });
+      expect(container.textContent).toBe('1:2:EDITED,two=NEWER,');
+    });
+  }
+
   for (const kind of ['has', 'own', 'keys'] as const) {
     test(`retains compiler-memoized ${kind} reads across unchanged snapshots`, async () => {
       const store = createQaStore();
@@ -144,6 +185,13 @@ describe('compiled consumer tracking and hydration', () => {
       gate.attempts.length = 0;
       await act(async () => {
         store.node.second = 'Abandoned';
+      });
+      // A tracked read of the abandoned render is kept: one render, then none
+      // (decision 48).
+      expect(gate.attempts).toEqual(mode === 'tracked' ? ['first'] : []);
+      gate.attempts.length = 0;
+      await act(async () => {
+        store.node.second = 'Abandoned again';
       });
       expect(gate.attempts).toEqual([]);
       expect(container.textContent).toBe('Committed');

@@ -198,9 +198,9 @@ const snap = useClassyStore(myStore);
 // Store updates are filtered using tracked property reads
 ```
 
-Returns a tracking proxy. Properties your component reads are automatically tracked. It is safe for a snapshot that holds a cycle. Committed reads remain associated with each reused immutable snapshot object, so memoized calculations and children stay reactive even when they skip property reads on a later render. Abandoned renders do not publish their reads. Unchanged snapshots and nested tracked values retain their references across parent re-renders.
+Returns a tracking proxy. Properties your component reads are automatically tracked. It is safe for a snapshot that holds a cycle. A read counts whenever it is made: during a render, in a memoized calculation, or later, by a child that opens after its parent rendered. Reads belong to the snapshot object they were made on, for as long as the store reuses it, so a component can render once more than it needs to, but it does not miss a change. Unchanged snapshots and nested tracked values retain their references across parent re-renders.
 
-Auto-tracking requires native `WeakRef` support (ES2021). Tracking dependencies use weak references so cached child proxies do not keep obsolete collection snapshots alive. Applications still own references they explicitly retain, and stores prepared for hydration deliberately retain their initial snapshot while that store remains reachable.
+A tracked value is a proxy around the frozen snapshot, so `structuredClone(state.user)` throws a `DataCloneError`: clone `snapshot(store.user)` instead. Tracking dependencies are held weakly, so cached child proxies do not keep obsolete collection snapshots alive. Applications still own references they explicitly retain, and stores prepared for hydration deliberately retain their initial snapshot while that store remains reachable.
 
 **Custom equality:**
 
@@ -723,7 +723,7 @@ What these pages do not describe is unspecified, and may change in a minor relea
 
 Direct and bound hooks work in compiled consumers with either selectors or auto-tracking. The regression matrix compiles consumer components with React Compiler 1.0 using default inference, then runs them against the packed library on React 18.0, 18.3, 19.0, and 19.3. Fixtures must report successful compilation with memo slots; silently skipped components fail the checks. The library does not require a `"use no memo"` directive or custom compiler configuration.
 
-Auto-tracking retains earlier committed reads while an immutable snapshot object is reused, including structurally shared children. This protects dependencies inside cached helpers, array calculations, and memoized children. After a conditional branch changes, an earlier read can still trigger an extra render until that snapshot object's identity changes. Use an explicit selector when exact selected-value equality matters.
+Auto-tracking retains every read made on a snapshot object while that object is reused, including structurally shared children. This protects dependencies inside cached helpers, array calculations, and memoized children. After a conditional branch changes, or a suspended render is abandoned, an earlier read can still trigger an extra render until that snapshot object's identity changes. Use an explicit selector when exact selected-value equality matters.
 
 Read render data through `useClassyStore` or a bound hook. The original store proxy remains mutable and is intended for actions; reading it directly during render does not subscribe the component. Configure the compiler target for your React version; React 18 apps need the compiler runtime described in [React's target documentation](https://react.dev/reference/react-compiler/target).
 

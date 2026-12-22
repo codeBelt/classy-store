@@ -25,3 +25,7 @@ export type QaHydrationProps = {
   store: QaStore;
   onCommit: (state: Snapshot<QaStore>) => void;
 };
+
+export type QaRow = {id: number; label: string; detail: string};
+
+export type QaListStore = {hits: number; rows: QaRow[]};
