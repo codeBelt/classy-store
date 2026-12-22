@@ -28,8 +28,8 @@ Each budget gets a **ceiling**, set here once for the whole set of changes.
 
 | Entry                 | Before 1.0 | Budget before 1.0 | Estimate | Ceiling | What moves it                                                    |
 | --------------------- | ---------: | ----------------: | -------: | ------: | ---------------------------------------------------------------- |
-| `.` (the main entry)  |      3,661 |             3,750 |    5,375 |   5,575 | The first table below                                            |
-| `./utils` adds        |      2,686 |             2,750 |    4,216 |   4,350 | The second table below                                           |
+| `.` (the main entry)  |      3,661 |             3,750 |    5,375 |   5,650 | The first table below                                            |
+| `./utils` adds        |      2,686 |             2,750 |    4,216 |   4,650 | The second table below                                           |
 | `./collections` adds  |        727 |               750 |      911 |     950 | The snapshot index, the membership rule, the mutator check       |
 | `./react` adds        |      1,662 |             1,700 |    1,693 |   1,750 | The guard for a cyclic snapshot                                  |
 | `./vue` adds          |        280 |               300 |      369 |     400 | The read-time ref, the server path, the setter that throws       |
@@ -63,6 +63,18 @@ still grow about
 bytes for this drift, set the way the other ceilings were: the starting
 figure plus 25, plus 2%, rounded up to the next 25 bytes. The other entries
 already have that much room under their ceilings.
+
+**Two ceilings raised for defects, 2026-12-22.** The main entry from 5,575
+to 5,650, and `./utils` from 4,350 to 4,650. An independent review of the
+finished work found defects that lose or corrupt a user's data, or show a
+component the state of an older snapshot. The two ceilings were estimates of the
+changes decided before that review, so they have no room for the repairs.
+Record 0050 and the smaller repairs beside it bring the main entry to 5,519
+bytes. Record 0049 brings what `./utils` adds to 4,554 bytes. Each new ceiling
+is the measured size plus 2%, rounded up to the next 25 bytes. Leaving the
+defects in 1.0 to keep an estimate was the alternative, and no dead code was
+left to pay for them. The sizes are measured with the Bun version that CI
+pins, 1.4.4: Bun 1.5.0 gives figures about 45 bytes lower for the same build.
 
 **The main entry, change by change.**
 
