@@ -8,6 +8,7 @@ type DevToolsMessage = {
   payload?: {
     type?: string;
     actionId?: number;
+    status?: boolean;
     nextLiftedState?: {
       nextActionId?: number;
       computedStates?: {state?: unknown}[];
@@ -28,7 +29,12 @@ type DevToolsExtension = {
 
 // Read the extension through a local type. Declaring it on the global `Window`
 // would reach every consumer's program and can clash with their own typings.
-type DevToolsHost = {__REDUX_DEVTOOLS_EXTENSION__?: DevToolsExtension};
+// The extension puts its own settings in the second one, after the page has
+// connected.
+type DevToolsHost = {
+  __REDUX_DEVTOOLS_EXTENSION__?: DevToolsExtension;
+  devToolsOptions?: {filter?: string};
+};
 
 // The one global of Node read here, typed locally for the same reason: a
 // program without Node's types compiles this file too.
@@ -46,7 +52,7 @@ export type DevtoolsOptions = {
    * `'production'`.
    */
   enabled?: boolean;
-  /** How many entries the extension keeps. Its own default is 50. */
+  /** How many entries the panel keeps. Defaults to 50. */
   maxAge?: number;
   /** Passed to the extension's `connect()` as it is. */
   trace?: boolean;
@@ -109,7 +115,12 @@ export function devtools<T extends object>(
   proxyStore: T,
   options?: DevtoolsOptions,
 ): DevtoolsHandle {
-  const {name = 'ClassyStore', enabled, ...extensionOptions} = options ?? {};
+  const {
+    name = 'ClassyStore',
+    enabled,
+    maxAge = 50,
+    ...extensionOptions
+  } = options ?? {};
   let on = enabled;
   if (on === undefined) {
     // On by default only where `NODE_ENV` can be read, or a bundler replaced
@@ -132,14 +143,19 @@ export function devtools<T extends object>(
   // Guard: no extension or disabled
   if (!extension) return {dispose() {}};
 
-  const connection = extension.connect({name, ...extensionOptions});
+  // The extension keeps every entry of a connection that names no `maxAge`.
+  const connection = extension.connect({name, maxAge, ...extensionOptions});
   if (!connections++) setMethodHook(named);
 
-  const maxAge = extensionOptions.maxAge ?? 50;
-  // A deny or an allow list makes the extension drop entries, and its ids then
-  // part from the ones counted here: every jump is restored from its JSON.
-  const exact =
-    !extensionOptions.actionsDenylist && !extensionOptions.actionsAllowlist;
+  // A deny or an allow list, given here or in the settings of the extension,
+  // makes it drop entries, and its ids then part from the ones counted here:
+  // every jump is restored from its JSON.
+  const exact = () =>
+    !extensionOptions.actionsDenylist &&
+    !extensionOptions.actionsAllowlist &&
+    !/SPECIFIC/.test(
+      (window as unknown as DevToolsHost).devToolsOptions?.filter as string,
+    );
   // The snapshots sent, by the id the extension gives each entry, so that a
   // jump to one restores it exactly: a `Date` stays a `Date`.
   const sent = new Map<number, object>();
@@ -192,7 +208,10 @@ export function devtools<T extends object>(
     connection.init(shown(keep(snapshot(proxyStore))));
   }
 
-  // The panel's pause button: while it is paused, no entry is sent.
+  // The panel's pause button: while it is paused, no entry is sent. The
+  // extension drops an entry sent while it is paused, so one counted here would
+  // part the ids. It stays paused through an `init()`, though its panel then
+  // shows that it records, until the button sends `status: false`.
   let paused = false;
 
   function send(type: string): void {
@@ -270,7 +289,7 @@ export function devtools<T extends object>(
     switch (payload.type) {
       case 'JUMP_TO_STATE':
       case 'JUMP_TO_ACTION': {
-        const kept = exact ? sent.get(payload.actionId as number) : undefined;
+        const kept = exact() ? sent.get(payload.actionId as number) : undefined;
         if (kept) restore(kept, false);
         else restore(parse(message.state), true);
         return;
@@ -283,8 +302,8 @@ export function devtools<T extends object>(
         init();
         return;
       case 'PAUSE_RECORDING':
-        // Each press toggles; jumps and the other buttons still work.
-        paused = !paused;
+        // Jumps and the other buttons still work while paused.
+        paused = !!payload.status;
         return;
       case 'ROLLBACK':
         restore(parse(message.state), true);
@@ -294,6 +313,8 @@ export function devtools<T extends object>(
         const lifted = payload.nextLiftedState;
         const states = lifted?.computedStates ?? [];
         restore(states[states.length - 1]?.state, true);
+        // Paused, the extension drops the history sent back and keeps its own.
+        if (paused) return;
         // The snapshots kept so far are not the imported entries. Ids go on
         // from the import's next id; without one, NaN matches no id the
         // extension sends, and each snapshot kept under it is dropped at once.

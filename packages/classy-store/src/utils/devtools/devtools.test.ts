@@ -149,7 +149,7 @@ describe('devtools', () => {
     const store = createClassyStore(new Store());
     connect(store, {name: 'MyStore'});
 
-    expect(ext.connect).toHaveBeenCalledWith({name: 'MyStore'});
+    expect(ext.connect).toHaveBeenCalledWith({name: 'MyStore', maxAge: 50});
     expect(conn.init).toHaveBeenCalledTimes(1);
 
     // Init should receive a snapshot of the store
@@ -423,7 +423,10 @@ describe('devtools', () => {
     const store = createClassyStore(new Store());
     connect(store);
 
-    expect(ext.connect).toHaveBeenCalledWith({name: 'ClassyStore'});
+    expect(ext.connect).toHaveBeenCalledWith({
+      name: 'ClassyStore',
+      maxAge: 50,
+    });
   });
 
   it('sends multiple state updates for sequential mutations', async () => {
@@ -1063,6 +1066,32 @@ describe('devtools: time travel', () => {
     expect(profile.when).toBe(new Date(0).toJSON() as unknown as Date);
   });
 
+  it('restores from JSON when a filter in the settings of the extension may keep its ids apart', () => {
+    const host = window as unknown as {devToolsOptions?: {filter?: string}};
+    try {
+      for (const [filter, exact] of [
+        ['DENYLIST_SPECIFIC', false],
+        ['ALLOWLIST_SPECIFIC', false],
+        ['DO_NOT_FILTER', true],
+      ] as const) {
+        const sent = fakeExtension();
+        const profile = createClassyStore(new Profile());
+        connect(profile);
+        // The extension reads its settings after the page has connected.
+        host.devToolsOptions = {filter};
+        profile.setWhen(new Date(5));
+        dispatch(
+          sent[0],
+          {type: 'JUMP_TO_ACTION', actionId: 0},
+          {name: 'from JSON', age: 1, when: new Date(0)},
+        );
+        expect(profile.name).toBe(exact ? 'a' : 'from JSON');
+      }
+    } finally {
+      delete host.devToolsOptions;
+    }
+  });
+
   it('restores from JSON when a deny or allow list may keep the ids of the extension apart', () => {
     for (const filter of [{actionsDenylist: 'x'}, {actionsAllowlist: 'x'}]) {
       const sent = fakeExtension();
@@ -1283,7 +1312,7 @@ describe('devtools: the pause button', () => {
     const person = createClassyStore(new Person());
     connect(person);
 
-    dispatch(sent[0], {type: 'PAUSE_RECORDING', status: false});
+    dispatch(sent[0], {type: 'PAUSE_RECORDING', status: true});
     person.rename('b');
     person.age = 5;
     await Promise.resolve();
@@ -1296,9 +1325,9 @@ describe('devtools: the pause button', () => {
     connect(person);
 
     person.rename('b');
-    dispatch(sent[0], {type: 'PAUSE_RECORDING', status: false});
-    person.rename('c');
     dispatch(sent[0], {type: 'PAUSE_RECORDING', status: true});
+    person.rename('c');
+    dispatch(sent[0], {type: 'PAUSE_RECORDING', status: false});
     person.rename('d');
     person.age = 5;
     await Promise.resolve();
@@ -1312,14 +1341,14 @@ describe('devtools: the pause button', () => {
     connect(profile);
     profile.setWhen(new Date(5));
 
-    dispatch(sent[0], {type: 'PAUSE_RECORDING', status: false});
+    dispatch(sent[0], {type: 'PAUSE_RECORDING', status: true});
     profile.rename('unrecorded');
     dispatch(sent[0], {type: 'JUMP_TO_ACTION', actionId: 0}, {});
     expect(profile.when.getTime()).toBe(0);
     expect(profile.name).toBe('a');
     expect(sent[0].types).toEqual(['setWhen']);
 
-    dispatch(sent[0], {type: 'PAUSE_RECORDING', status: true});
+    dispatch(sent[0], {type: 'PAUSE_RECORDING', status: false});
     profile.setWhen(new Date(9));
     profile.rename('b');
     // Entry 2 is the first sent after the pause, in the extension, which
@@ -1336,7 +1365,7 @@ describe('devtools: the pause button', () => {
     connect(person);
     person.rename('b');
 
-    dispatch(sent[0], {type: 'PAUSE_RECORDING', status: false});
+    dispatch(sent[0], {type: 'PAUSE_RECORDING', status: true});
     dispatch(sent[0], {type: 'COMMIT'});
     expect(sent[0].inits).toEqual([
       {name: 'a', age: 1},
@@ -1346,6 +1375,78 @@ describe('devtools: the pause button', () => {
     expect(person.name).toBe('a');
     expect(sent[0].inits).toHaveLength(3);
     expect(sent[0].types).toEqual(['rename']);
+  });
+
+  // The extension stays paused through a new initial state and drops what it
+  // is sent, though its panel then shows that it records. The next press sends
+  // `status: true` again. An entry counted meanwhile would part the ids.
+  it.each([
+    {type: 'COMMIT', state: undefined},
+    {type: 'RESET', state: undefined},
+    {type: 'ROLLBACK', state: {name: 'a', age: 1, when: new Date(0)}},
+  ])(
+    'stays paused after $type until the panel sends status false, and keeps the ids',
+    ({type, state}) => {
+      const sent = fakeExtension();
+      const profile = createClassyStore(new Profile());
+      connect(profile);
+
+      dispatch(sent[0], {type: 'PAUSE_RECORDING', status: true});
+      dispatch(sent[0], {type}, state);
+      profile.setWhen(new Date(5));
+      dispatch(sent[0], {type: 'PAUSE_RECORDING', status: true});
+      profile.setWhen(new Date(6));
+      expect(sent[0].types).toEqual([]);
+
+      dispatch(sent[0], {type: 'PAUSE_RECORDING', status: false});
+      profile.setWhen(new Date(7));
+      profile.rename('b');
+      expect(sent[0].types).toEqual(['setWhen', 'rename']);
+      dispatch(sent[0], {type: 'JUMP_TO_ACTION', actionId: 1}, {});
+      expect(profile.when.getTime()).toBe(7);
+      expect(profile.name).toBe('a');
+    },
+  );
+
+  it('restores an import while paused, and keeps the entries of the panel, which drops the history sent back', () => {
+    const sent = fakeExtension();
+    const profile = createClassyStore(new Profile());
+    connect(profile);
+    profile.setWhen(new Date(5));
+    profile.setWhen(new Date(6));
+
+    dispatch(sent[0], {type: 'PAUSE_RECORDING', status: true});
+    dispatch(sent[0], {
+      type: 'IMPORT_STATE',
+      nextLiftedState: {
+        nextActionId: 1,
+        computedStates: [{state: {name: 'imported', age: 1}}],
+      },
+    });
+    expect(profile.name).toBe('imported');
+    expect(sent[0].types).toEqual(['setWhen', 'setWhen']);
+
+    dispatch(sent[0], {type: 'PAUSE_RECORDING', status: false});
+    profile.setWhen(new Date(7));
+    // Entry 1 is still the first of the panel, and entry 3 the one just sent.
+    dispatch(sent[0], {type: 'JUMP_TO_ACTION', actionId: 1}, {});
+    expect(profile.when.getTime()).toBe(5);
+    dispatch(sent[0], {type: 'JUMP_TO_ACTION', actionId: 3}, {});
+    expect(profile.when.getTime()).toBe(7);
+  });
+
+  it('follows the status the panel sends, not the number of presses', () => {
+    const sent = fakeExtension();
+    const person = createClassyStore(new Person());
+    connect(person);
+
+    dispatch(sent[0], {type: 'PAUSE_RECORDING', status: true});
+    dispatch(sent[0], {type: 'PAUSE_RECORDING', status: true});
+    person.birthday();
+    expect(sent[0].types).toEqual([]);
+    dispatch(sent[0], {type: 'PAUSE_RECORDING', status: false});
+    person.birthday();
+    expect(sent[0].types).toEqual(['birthday']);
   });
 });
 

@@ -102,13 +102,13 @@ function devtools<T extends object>(
 | ------------------ | -------------------- | --------------- | ------------------------------------------------------------------ |
 | `name`             | `string`             | `'ClassyStore'` | Display name in the DevTools panel                                 |
 | `enabled`          | `boolean`            | See below       | `false` disables it (inert handle); `true` enables it in any build |
-| `maxAge`           | `number`             | 50              | Entries the extension keeps                                        |
+| `maxAge`           | `number`             | 50              | Entries the panel keeps                                            |
 | `trace`            | `boolean`            | —               | Passed to the extension's `connect()` as it is                     |
 | `traceLimit`       | `number`             | —               | Passed to the extension's `connect()` as it is                     |
 | `actionsDenylist`  | `string \| string[]` | —               | Entry names the extension hides                                    |
 | `actionsAllowlist` | `string \| string[]` | —               | The only entry names the extension shows                           |
 
-The list is named, so a misspelt option is a type error. The options other than `enabled` reach the extension's `connect()` as they are given; the defaults in the table are the extension's.
+The list is named, so a misspelt option is a type error. The options other than `enabled` reach the extension's `connect()` as they are given, with the defaults in the table for `name` and `maxAge`. Without a `maxAge` the extension would keep every entry.
 
 ### Return value
 
@@ -208,7 +208,7 @@ When you click a previous entry in the DevTools timeline, the extension sends a 
 }
 ```
 
-`devtools()` keeps the snapshots it sent, up to `maxAge` of them (50 by default), under the id the extension gives each entry. A jump to one of them restores that snapshot exactly, so a `Date`, a class instance or a reactive collection keeps its type. A jump to an entry that is no longer kept, or that this session did not send, restores the JSON `state` instead: data, not class instances, and a `Date` comes back as its string. The JSON goes into the objects and arrays the store holds, in place, so a nested store keeps its class and its methods. When `actionsDenylist` or `actionsAllowlist` is set, the extension drops some entries and its ids no longer match the ones counted here, so every jump restores the JSON.
+`devtools()` keeps the snapshots it sent, up to `maxAge` of them (50 by default), under the id the extension gives each entry. A jump to one of them restores that snapshot exactly, so a `Date`, a class instance or a reactive collection keeps its type. A jump to an entry that is no longer kept, or that this session did not send, restores the JSON `state` instead: data, not class instances, and a `Date` comes back as its string. The JSON goes into the objects and arrays the store holds, in place, so a nested store keeps its class and its methods. When `actionsDenylist` or `actionsAllowlist` is set, or a deny or allow list in the extension's own settings, the extension drops some entries and its ids no longer match the ones counted here, so every jump restores the JSON.
 
 The restore makes the store's data fields match the state:
 
@@ -230,6 +230,8 @@ The panel's other buttons:
 | `ROLLBACK`        | Restores the committed state the extension sends and starts the panel again             |
 | `IMPORT_STATE`    | Restores the last state of the imported history and sends that history back             |
 | `PAUSE_RECORDING` | Stops sending entries until it is pressed again; jumps and the other buttons still work |
+
+After **Commit**, **Reset** or **Revert** while paused, the extension's button shows that it records, but the extension is still paused: press the button twice to record again. **Lock changes**, **Skip**, **Sweep** and **Dispatcher** have no effect on a store.
 
 Persistence transforms apply only to storage restoration.
 
