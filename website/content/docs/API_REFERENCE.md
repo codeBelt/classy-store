@@ -47,6 +47,20 @@ Import from the entry that owns the API. Core, collections, and utilities do not
 
 Each framework entry needs its framework as a peer dependency. Every peer dependency is optional; the [framework support table](./index.md#framework-support) gives the ranges. The package declares Node 22 or later in `engines.node`, has one production dependency, `proxy-compare`, pinned to an exact version, and ships one build, with no `development` or `production` export condition.
 
+Every path after `@codebelt/classy-store` is resolved through the `exports` field of
+the package. Parcel 2 reads that field only when you turn it on, in the
+`package.json` at the root of your project:
+
+```json title="package.json"
+{
+  "@parcel/resolver-default": {
+    "packageExports": true
+  }
+}
+```
+
+Without it, Parcel fails to resolve imports such as `@codebelt/classy-store/react`.
+
 ESM and CommonJS callers using the same package installation can pass stores
 between them. For example, a utility loaded with `require('@codebelt/classy-store/utils')`
 can call `withHistory(store)` on a store created by an ESM import.

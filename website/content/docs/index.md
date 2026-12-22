@@ -9,6 +9,8 @@ description: "Install Classy Store, create a store, and read it in a React compo
 bun add @codebelt/classy-store
 ```
 
+Parcel needs [one setting](./API_REFERENCE.md#package-entry-points) to resolve imports such as `@codebelt/classy-store/react`.
+
 ## Quick Start
 
 ### 1. Define a store class
