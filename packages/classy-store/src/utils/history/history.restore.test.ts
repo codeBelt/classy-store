@@ -884,6 +884,28 @@ describe('withHistory() — a container locked after the entry (decision 30)', (
     },
   );
 
+  it('the copy that replaces a frozen object has its getter, and can change', async () => {
+    const store = createClassyStore({
+      doc: {
+        n: 1,
+        get double() {
+          return this.n * 2;
+        },
+      },
+    });
+    const history = withHistory(store);
+    const {doc} = store;
+    doc.n = 2;
+    await flush();
+    Object.freeze(doc);
+    history.undo();
+    expect(store.doc).not.toBe(doc);
+    expect(store.doc.double).toBe(2);
+    store.doc.n = 5;
+    expect(store.doc.double).toBe(10);
+    history.dispose();
+  });
+
   it('a frozen root throws restore-locked before it writes, and the history does not move', async () => {
     const store = createClassyStore({title: 'a', config: {x: 1}});
     const history = withHistory(store);

@@ -128,9 +128,9 @@ function withHistory<T extends object>(
 
 ### Options
 
-| Option  | Type     | Default | Description                                                                     |
-| ------- | -------- | ------- | ------------------------------------------------------------------------------- |
-| `limit` | `number` | `100`   | Maximum snapshots retained, including the current state; use a positive integer |
+| Option  | Type     | Default | Description                                                                                                              |
+| ------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `limit` | `number` | `100`   | Maximum snapshots retained, including the current state; use an integer of 2 or more: with 1 there is nothing to undo to |
 
 ### HistoryHandle
 
@@ -280,7 +280,7 @@ function pasteBlock(data: Record<string, string>) {
 }
 ```
 
-`pause()` skips history recording for notifications delivered while paused. `resume()` enables recording again; it does not capture an entry itself or group asynchronous edits into a transaction. `useHistoryStatus(history).isPaused` exposes this recording state. Undo/redo restoration preserves an explicit pause.
+What is edited between `pause()` and `resume()` is not recorded, in one tick or over several. An edit made just before `pause()` is recorded, and so is one made after `resume()`. `resume()` does not capture an entry itself or group asynchronous edits into a transaction. `useHistoryStatus(history).isPaused` exposes this recording state. Undo/redo restoration preserves an explicit pause.
 
 Pausing keeps edits from becoming entries, not out of the history's snapshots. An undo restores a recorded entry, so it reverts every edit made after that entry, paused ones included: an edit made while paused is undone with the next recorded edit. `undo()` while paused discards the paused edits for good, and `redo()` returns to the last recorded entry, which never had them.
 
@@ -384,16 +384,16 @@ history.dispose();
 
 ## Quick Reference
 
-| What you want                  | How to do it                                                                     |
-| ------------------------------ | -------------------------------------------------------------------------------- |
-| Add undo/redo                  | `const h = withHistory(store)`                                                   |
-| Undo                           | `h.undo()`                                                                       |
-| Redo                           | `h.redo()`                                                                       |
-| Check if undoable              | `h.canUndo`                                                                      |
-| Check if redoable              | `h.canRedo`                                                                      |
-| Limit history size             | `withHistory(store, { limit: 50 })`                                              |
-| Record one undo step           | Make synchronous edits in one turn; history records after the microtask flush    |
-| Temporarily stop recording     | `h.pause()`; keep paused until those notifications flush, then call `h.resume()` |
-| Render history status in React | `useHistoryStatus(h)`                                                            |
-| Stop tracking                  | `h.dispose()`                                                                    |
-| Undo all                       | `while (h.canUndo) h.undo()`                                                     |
+| What you want                  | How to do it                                                                  |
+| ------------------------------ | ----------------------------------------------------------------------------- |
+| Add undo/redo                  | `const h = withHistory(store)`                                                |
+| Undo                           | `h.undo()`                                                                    |
+| Redo                           | `h.redo()`                                                                    |
+| Check if undoable              | `h.canUndo`                                                                   |
+| Check if redoable              | `h.canRedo`                                                                   |
+| Limit history size             | `withHistory(store, { limit: 50 })`                                           |
+| Record one undo step           | Make synchronous edits in one turn; history records after the microtask flush |
+| Temporarily stop recording     | `h.pause()`, then `h.resume()` after the edits to leave out                   |
+| Render history status in React | `useHistoryStatus(h)`                                                         |
+| Stop tracking                  | `h.dispose()`                                                                 |
+| Undo all                       | `while (h.canUndo) h.undo()`                                                  |

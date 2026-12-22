@@ -1,6 +1,7 @@
 import {
   batch,
   codedMessage,
+  getInternal,
   originalSnapshotAccessor,
   originalSnapshotPrototype,
   snapshot,
@@ -13,15 +14,10 @@ import {
   isPlainObject,
 } from '../internal/internal';
 
-/**
- * Restore proxyable snapshot data as mutable objects, preserving prototypes.
- * With `untrusted`, an own `__proto__` key is dropped at every depth: data
- * read from storage must not carry one back into the store.
- */
+/** Restore proxyable snapshot data as mutable objects, preserving prototypes. */
 export function cloneSnapshotValue(
   value: unknown,
   clones: WeakMap<object, object>,
-  untrusted?: boolean,
 ): unknown {
   // Before the leaf check: a caller may map a value it does not copy, such as
   // the root of a class store that holds itself, to the object to put back.
@@ -42,9 +38,7 @@ export function cloneSnapshotValue(
 
   for (const key of Reflect.ownKeys(value)) {
     if (Array.isArray(value) && key === 'length') continue;
-    if (untrusted && key === '__proto__') continue;
-    // An own key of a snapshot, or of data parsed from storage, always has a
-    // descriptor.
+    // An own key of a snapshot always has a descriptor.
     const descriptor = Object.getOwnPropertyDescriptor(
       value,
       key,
@@ -57,7 +51,7 @@ export function cloneSnapshotValue(
       continue;
     }
     Object.defineProperty(clone, key, {
-      value: cloneSnapshotValue(descriptor.value, clones, untrusted),
+      value: cloneSnapshotValue(descriptor.value, clones),
       enumerable: descriptor.enumerable,
       configurable: true,
       writable: true,
@@ -148,58 +142,125 @@ function canRestoreInPlace(
 }
 
 /**
- * The live object that a value of `state` is restored into in place, or
- * `undefined` when the value is to be copied. `current` is what the store
- * holds at the same key or index. A recorded value puts back the object its
- * snapshot was taken from, wherever that now sits (decision 30). A value from
- * outside goes into `current` while both are containers of the same kind: a
- * plain object into a live object, an array into a live array (R2). Either is
- * checked first, and one that would refuse the restore is copied instead. An
- * object entered already in this restore, through a cycle or a second
- * reference, comes back as it is. Each write is noted in `log`, if there is
- * one, so that `undoWrites` can take the restore back.
+ * Whether a state from outside is restored into `live` itself. It is when
+ * data cannot stand for the object: an instance of a class, an object with a
+ * function or an accessor of its own, or one that something subscribes to,
+ * such as a component or a history. Plain data is replaced, because the object
+ * may be held elsewhere: by another field, or as a constant with the defaults
+ * (decision 49). A place in a list does not say which row it is, so a
+ * subscription to a row does not count.
  */
-export function restoreInPlace(
-  state: unknown,
-  current: unknown,
+function isKept(live: object, inList: boolean): boolean {
+  const {syncListeners, batchedListeners} = getInternal(live);
+  return (
+    (!inList && syncListeners.size + batchedListeners.size > 0) ||
+    (!Array.isArray(live) &&
+      (!isPlainObject(live) ||
+        dataKeys(live).length < Object.keys(snapshot(live)).length))
+  );
+}
+
+/** The keys of `live` that a state from outside writes. */
+const dataKeys = (live: object): string[] =>
+  Object.keys(snapshot(live)).filter((key) => isDataKey(live, key, true));
+
+/**
+ * A container from outside as a new one, or `live`, the object the store holds
+ * in its place, when that has the same data already.
+ */
+function copyOutside(
+  state: object,
+  live: object | undefined,
   clones: WeakMap<object, object>,
-  fromOutside: boolean,
   log?: unknown[],
-): object | undefined {
-  // A store proxy is the one value `unwrap` changes. `snapshotNode` answers
-  // `undefined` for a value that is not an object.
-  const live = fromOutside
-    ? ((current !== unwrap(current) &&
-        (Array.isArray(state)
-          ? Array.isArray(current)
-          : isPlainObject(state) && !Array.isArray(current)) &&
-        current) as object | false)
-    : snapshotNode(state as object)?.proxy;
-  // A state met before in this restore: the copy path finds it in the map.
-  if (!live || clones.has(state as object)) return undefined;
-  // Entered already, or unchanged since it was recorded: nothing to write.
-  if (clones.has(live) || snapshot(live) === state) return live;
-  if (!canRestoreInPlace(live, state as object, fromOutside, false)) return;
-  restoreInto(live, state as object, clones, fromOutside, false, log);
-  return live;
+): object {
+  const inList = Array.isArray(state);
+  const from = state as Record<string, unknown>;
+  const now = live as Record<string, unknown> | undefined;
+  const copy: Record<string, unknown> = inList
+    ? new Array(state.length)
+    : Object.create(Object.getPrototypeOf(state));
+  clones.set(state, copy);
+  const keys = Object.keys(state).filter((key) => holds(state, key, true));
+  // `length` tells two lists with holes apart; most objects have none.
+  let same =
+    now && dataKeys(now).length === keys.length && now.length === from.length;
+  for (const key of keys) {
+    const has = now && Object.hasOwn(now, key) && isDataKey(now, key, true);
+    const held = has ? now[key] : undefined;
+    const value = restoreValue(from[key], held, clones, true, log, inList);
+    same &&= has && Object.is(value, held);
+    // The raw object behind a store is that store, wherever it is put.
+    copy[key] = unwrap(value);
+  }
+  if (!same) return copy;
+  clones.set(state, live as object);
+  return live as object;
 }
 
 /**
- * A value of `state` as it goes back into the store: restored in place, or
- * else a mutable copy. A copy of a state from outside has no own `__proto__`
- * key at any depth.
+ * A value of `state` as it goes back into the store. `current` is what the
+ * store holds at the same key or index.
+ *
+ * A recorded value puts back the object its snapshot was taken from, wherever
+ * that now sits, restored in place (decision 30). A value from outside, such
+ * as the result of a `merge` function, that is a store or an up-to-date
+ * snapshot stands for that live object. Any other plain object or array from
+ * outside, an older snapshot of one included, is data: it goes into `current`
+ * only if that is an object to keep, and is a new object otherwise. Either way
+ * the object is checked first, and one that would refuse the restore is
+ * replaced.
+ *
+ * An object is entered once per restore. When a state from outside has other
+ * data for it at a second place, that place gets the data as a new object.
+ * Each write is noted in `log`, if there is one, so that `undoWrites` can take
+ * the restore back.
  */
-function restoreValue(
+export function restoreValue(
   state: unknown,
   current: unknown,
   clones: WeakMap<object, object>,
   fromOutside: boolean,
   log?: unknown[],
+  inList = false,
 ): unknown {
-  return (
-    restoreInPlace(state, current, clones, fromOutside, log) ??
-    cloneSnapshotValue(state, clones, fromOutside)
-  );
+  // `WeakMap.get` and `snapshotNode` answer `undefined` for a value that is
+  // not an object.
+  const met = clones.get(state as object);
+  if (met) return met;
+  const isData = Array.isArray(state) || isPlainObject(state);
+  const source = snapshotNode(state as object)?.proxy;
+  if (source) {
+    // Entered already, or unchanged since it was recorded: nothing to write.
+    if (clones.has(source) || snapshot(source) === state) return source;
+    // An instance of a class has no other form than itself.
+    if (
+      (!fromOutside || !isData) &&
+      canRestoreInPlace(source, state as object, fromOutside, false)
+    ) {
+      restoreInto(source, state as object, clones, fromOutside, false, log);
+      return source;
+    }
+  }
+  if (!fromOutside || (source && !isData))
+    return cloneSnapshotValue(state, clones);
+  // A store proxy is the one value `unwrap` changes.
+  if (!isData || state !== unwrap(state)) return state;
+  const live =
+    current !== unwrap(current) &&
+    Array.isArray(state) === Array.isArray(current)
+      ? (current as object)
+      : undefined;
+  if (
+    live &&
+    !clones.has(live) &&
+    isKept(live, inList) &&
+    canRestoreInPlace(live, state, true, false)
+  ) {
+    restoreInto(live, state, clones, true, false, log);
+    return live;
+  }
+  return copyOutside(state, live, clones, log);
 }
 
 /**
@@ -256,7 +317,14 @@ function restoreInto(
     // Undone last: the length the list had, after every element is back.
     log?.push(list, 'length', true, list.length);
     for (let i = 0; i < state.length; i++) {
-      const value = restoreValue(state[i], list[i], clones, fromOutside, log);
+      const value = restoreValue(
+        state[i],
+        list[i],
+        clones,
+        fromOutside,
+        log,
+        true,
+      );
       if (!Object.is(list[i], value)) put(list, i, value, log);
     }
     // The elements a shorter length removes.

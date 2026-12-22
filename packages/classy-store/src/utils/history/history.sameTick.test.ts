@@ -92,3 +92,56 @@ describe('withHistory() — edits in the same tick as another step', () => {
     history.dispose();
   });
 });
+
+describe('withHistory() — pause() and resume() in the same tick as an edit', () => {
+  it('an edit between pause() and resume() is not recorded, in one tick or over several', async () => {
+    const store = createClassyStore({value: 0});
+    const history = withHistory(store);
+
+    history.pause();
+    store.value = 1;
+    history.resume();
+    await flush();
+    expect(history.canUndo).toBe(false);
+    history.undo();
+    expect(store.value).toBe(1);
+
+    history.pause();
+    store.value = 2;
+    await flush();
+    history.resume();
+    expect(history.canUndo).toBe(false);
+    history.undo();
+    expect(store.value).toBe(2);
+
+    store.value = 3;
+    await flush();
+    history.undo();
+    expect(store.value).toBe(0);
+    history.dispose();
+  });
+
+  it('an edit just before pause() is recorded, and one just after resume()', async () => {
+    const store = createClassyStore({value: 0});
+    const history = withHistory(store);
+
+    store.value = 1;
+    history.pause();
+    expect(history.canUndo).toBe(true);
+    expect(history.getSnapshot().canUndo).toBe(true);
+    // A second call changes nothing.
+    store.value = 2;
+    history.pause();
+    history.resume();
+    store.value = 3;
+    history.resume();
+    await flush();
+
+    history.undo();
+    expect(store.value).toBe(1);
+    history.undo();
+    expect(store.value).toBe(0);
+    expect(history.canUndo).toBe(false);
+    history.dispose();
+  });
+});

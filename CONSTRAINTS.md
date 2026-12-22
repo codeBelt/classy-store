@@ -92,7 +92,7 @@ The commands read those files; this table is the record of why.
 | React commit timings         | `packages/classy-store/tests/performance/baseline.json` | The same.                                                                                                        |
 | React memory retention       | `packages/classy-store/tests/memory/baseline.json`      | Must not grow. The harness fails on its own when cleanup leaves anything behind.                                 |
 | Lint warnings                | 4                                                       | Must not grow.                                                                                                   |
-| Mutants listed as unkillable | 68                                                      | Each needs a labelled reason, which the runner enforces. The 9 that mark dead code should go down.               |
+| Mutants listed as unkillable | 66                                                      | Each needs a labelled reason, which the runner enforces. The 7 that mark dead code should go down.               |
 
 ## Exceptions
 

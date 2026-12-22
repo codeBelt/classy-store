@@ -265,7 +265,7 @@ describe('a restore is all or nothing (decision 23)', () => {
 
 // ── A stored container goes into the live one, in place (R6) ────────────────
 
-describe('a stored object or array is restored into the live container of the same kind, in place', () => {
+describe('a nested store is restored in place, and a plain object or array is replaced (decision 49)', () => {
   function backing(initial: string | null) {
     const box = {
       saved: initial,
@@ -319,7 +319,7 @@ describe('a stored object or array is restored into the live container of the sa
     });
   });
 
-  test('a nested plain object and an array keep their identity, and end with the data the copy gave', () => {
+  test('a nested plain object and an array are replaced, and an unchanged row keeps its identity', () => {
     const box = backing(
       stored({
         settings: {a: 2, added: {deep: 1}},
@@ -335,13 +335,15 @@ describe('a stored object or array is restored into the live container of the sa
     const firstSnapshot = snapshot(store).rows[0];
     handles.push(persist(store, {name: 'k', storage: box.storage}));
 
-    expect(store.settings).toBe(settings);
+    expect(store.settings).not.toBe(settings);
+    expect({...settings}).toEqual({a: 1, gone: true});
     expect(snapshot(store).settings).toEqual({a: 2, added: {deep: 1}});
-    expect(store.rows).toBe(rows);
+    expect(store.rows).not.toBe(rows);
+    expect(rows).toHaveLength(2);
     expect(store.rows[0]).toBe(first);
     expect(snapshot(store).rows[0]).toBe(firstSnapshot);
-    expect(store.rows[1]).toBe(second);
-    expect(second.done).toBe(true);
+    expect(store.rows[1]).not.toBe(second);
+    expect(second.done).toBeUndefined();
     expect(snapshot(store).rows).toEqual([
       {id: 1},
       {id: 2, done: true},
@@ -482,6 +484,8 @@ describe('a stored object or array is restored into the live container of the sa
     Object.defineProperty(data, 'fixed', {value: 0, writable: false});
     const store = createClassyStore(data);
     const {nested} = store;
+    // What something subscribes to is restored in place (decision 49).
+    subscribe(nested, () => {});
     const onError = mock(() => {});
     handles.push(
       persist(store, {
@@ -507,6 +511,7 @@ describe('a stored object or array is restored into the live container of the sa
       Object.defineProperty(data, 'fixed', {value: 0, writable: false});
       const store = createClassyStore(data);
       const {rows} = store;
+      subscribe(rows, () => {});
       const held = [...rows];
       const onError = mock(() => {});
       handles.push(

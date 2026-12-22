@@ -2,7 +2,7 @@ import {describe, expect, it} from 'bun:test';
 import {createClassyStore} from '../../core/core';
 import {snapshot} from '../../snapshot/snapshot';
 import {PROXYABLE} from '../internal/internal';
-import {cloneSnapshotValue} from './cloneSnapshot';
+import {cloneSnapshotValue, restoreValue} from './cloneSnapshot';
 
 describe('cloneSnapshotValue', () => {
   it('copies frozen graphs without losing aliases, symbols, or opaque leaves', () => {
@@ -210,15 +210,19 @@ describe('cloneSnapshotValue', () => {
     expect(cloneSnapshotValue(source, new WeakMap())).toBe(source);
   });
 
-  it('keeps an own `__proto__` key of a snapshot, and drops it only from untrusted data', () => {
-    const store = createClassyStore({
-      data: JSON.parse('{"__proto__": {"x": 1}, "a": 1}') as object,
-    });
+  it('keeps an own `__proto__` key of a snapshot, and drops it only from data from outside', () => {
+    const parse = () => JSON.parse('{"__proto__": {"x": 1}, "a": 1}') as object;
+    const store = createClassyStore({data: parse()});
     const snap = snapshot(store).data;
     expect(Object.hasOwn(snap, '__proto__')).toBe(true);
 
     const kept = cloneSnapshotValue(snap, new WeakMap()) as object;
-    const dropped = cloneSnapshotValue(snap, new WeakMap(), true) as object;
+    const dropped = restoreValue(
+      parse(),
+      undefined,
+      new WeakMap(),
+      true,
+    ) as object;
 
     expect(Object.hasOwn(kept, '__proto__')).toBe(true);
     expect(Object.hasOwn(dropped, '__proto__')).toBe(false);

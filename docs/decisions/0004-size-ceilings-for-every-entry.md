@@ -328,6 +328,7 @@ so the first column of both tables holds the commit's subject.
 | fix(core): refuse a same-value write to a property the raw object would refuse                                   | `.`             |          5,415 |      5,524 |
 | fix(devtools): follow what the real Redux DevTools extension does with pause, maxAge and filters                 | `./utils`       |          4,204 |      4,307 |
 | fix(snapshot): run a getter once per snapshot when its result can read `this` later                              | `.`             |          5,519 |      5,630 |
+| fix(persist): replace the data a restore brings, and enter only objects with a life of their own                 | `./utils`       |          4,554 |      4,646 |
 
 ## Changes to the tooling
 

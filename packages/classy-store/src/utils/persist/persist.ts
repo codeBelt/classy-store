@@ -5,12 +5,7 @@ import {
   snapshot,
   subscribe,
 } from '../../storeRuntime';
-import {
-  cloneSnapshotValue,
-  put,
-  restoreInPlace,
-  undoWrites,
-} from '../cloneSnapshot/cloneSnapshot';
+import {put, restoreValue, undoWrites} from '../cloneSnapshot/cloneSnapshot';
 import {
   findGetterDescriptor,
   findPropertyDescriptor,
@@ -171,6 +166,9 @@ export function persist<T extends object>(
   let storageQueue: Promise<void> | undefined;
   let skipAutoSaveVersion: number | undefined;
   let clearedVersion: number | undefined;
+  // The revision of the last store notification. A later one holds an edit
+  // that has not been announced yet.
+  let heardVersion = getVersion(proxyStore);
   // The report of a record this handle must not write over (newer, or not
   // migrated, merged or deserialized), boxed so that any thrown value counts.
   // While it is set, nothing is saved.
@@ -333,13 +331,15 @@ export function persist<T extends object>(
     }, debounceMs);
   }
 
+  /** A revision the restore wrote, or that was current at clear(). */
+  const isSkipped = (revision: number) =>
+    revision === skipAutoSaveVersion || revision === clearedVersion;
+
   /** Schedule a save for a store notification. */
   function scheduleWrite(): void {
-    // A revision the restore wrote, or that was current at clear(), is not
-    // saved. A disposed handle is no longer subscribed.
-    const current = getVersion(proxyStore);
-    if (current === skipAutoSaveVersion || current === clearedVersion) return;
-    queueAutoSave();
+    // A disposed handle is no longer subscribed.
+    heardVersion = getVersion(proxyStore);
+    if (!isSkipped(heardVersion)) queueAutoSave();
   }
 
   // ── Restore logic ──────────────────────────────────────────────────────
@@ -393,6 +393,10 @@ export function persist<T extends object>(
     } else stamp = expiresAt == null && Number.isFinite(expireIn);
 
     const startVersion = getVersion(proxyStore);
+    // An edit made earlier in this tick is still to be announced. The restore
+    // must not pass for it, so the notification to come saves both.
+    const isAnnounced =
+      startVersion === heardVersion || isSkipped(startVersion);
     const current = snapshot(proxyStore) as Record<string, unknown>;
 
     // Per-property deserialize transforms.
@@ -424,15 +428,6 @@ export function persist<T extends object>(
         Object.hasOwn(live, key) === Object.hasOwn(baseline, key) &&
         Object.is(live[key], baseline[key]),
     );
-    // Every value is copied before any is written, without a nested
-    // `__proto__` key: a value too deep to copy leaves the store untouched.
-    let values: unknown[] = [];
-    try {
-      const clones = new WeakMap<object, object>();
-      values = keys.map((key) => cloneSnapshotValue(merged[key], clones, true));
-    } catch {
-      invalid();
-    }
     const target = proxyStore as Record<string, unknown>;
     const before = getVersion(proxyStore);
     // What each write replaced, so that a restore that fails is taken back.
@@ -440,31 +435,28 @@ export function persist<T extends object>(
     // One transaction: a synchronous subscriber hears the restore once.
     batch(() => {
       try {
-        // A plain object or array goes into the live container of the same
-        // kind, in place, as a state from outside (R6): the field ends with
-        // the data of the copy, and keeps its object, class, function fields
-        // and accessors. Anything else is written as the copy.
+        // Data is written as a new object. A nested store, and an object
+        // something subscribes to, is restored in place (decision 49).
         const clones = new WeakMap<object, object>();
-        keys.forEach((key, at) => {
+        for (const key of keys)
           put(
             target,
             key,
-            restoreInPlace(values[at], target[key], clones, true, log) ??
-              values[at],
+            restoreValue(merged[key], target[key], clones, true, log),
             log,
           );
-        });
         // A record the store holds and cannot snapshot would break every
         // read and every save, so it is checked here, inside the restore.
         snapshot(proxyStore);
         // The restore's own writes are not saved again; an edit made by
         // `migrate`, a transform or `merge` is.
-        skipAutoSaveVersion = getVersion(proxyStore) - before + startVersion;
+        if (isAnnounced)
+          skipAutoSaveVersion = getVersion(proxyStore) - before + startVersion;
       } catch {
         // No release can restore this record: every key gets back what it
         // held, an object restored in place included.
         undoWrites(log);
-        skipAutoSaveVersion = getVersion(proxyStore);
+        if (isAnnounced) skipAutoSaveVersion = getVersion(proxyStore);
         invalid();
       }
     });
@@ -566,7 +558,10 @@ export function persist<T extends object>(
   /** Handler for `window.storage` events. */
   function onStorageEvent(event: StorageEvent): void {
     if (disposed || waiting) return;
-    if (event.key !== name) return;
+    // An event without a key is another tab's `clear()` of the whole area. It
+    // is about this record only when this handle writes to that area itself.
+    if (event.key === null ? event.storageArea !== storage : event.key !== name)
+      return;
     // An event from another area is about another record, when the areas can
     // be compared. An event without an area can only come from a script.
     if (

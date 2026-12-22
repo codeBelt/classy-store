@@ -101,19 +101,39 @@ For numeric property names, declare and select the key as a string so its transf
 can be found again during hydration. Ordinary JSON omits object fields containing
 `undefined` or functions and rejects `BigInt` and cyclic structures.
 
-A field that holds an object or an array is restored into it, in place. The
-field ends with the stored data: a key the record lacks is deleted, and one it
-has is written or added. But the object stays the object the store held, of
-the same class, with its methods, the functions held in its fields, and its
-accessors. So a nested store, such as a `ClassyStore` subclass held in a
-field, keeps its methods after a reload, and code that holds it holds the
-restored store. The restore goes down the same way while the stored value and
-the store hold an object, or an array, at the same key or index, and unchanged
-rows keep their identity. Elsewhere the value is written as a copy: a row past
-the end of a list, a field the store holds as `null` or as another kind of
-value, and an object that is frozen or sealed and would refuse one of the
-writes. A value that a transform's `deserialize` returns and that is not a
-plain object or array, such as a `Date`, is written as it is.
+After a restore, every restored field reads as the record says. How an object
+or an array gets there depends on what the store holds in that place:
+
+- **Plain data is replaced.** A plain object, an array or a row of a list is
+  written as a new object, and an object whose data is the same stays the
+  object it was. The restore does not write into the old object, which may be
+  held elsewhere: by another field, or as a constant such as
+  `filters = DEFAULT_FILTERS`.
+- **An object with a life of its own is restored in place.** A nested store,
+  such as a `ClassyStore` subclass held in a field, any other class instance,
+  and an object with functions or accessors of its own keep their identity,
+  methods and callbacks. So does an object that something subscribes to, such
+  as `withHistory(store.doc)`, unless it is a row of a list. A key the record
+  lacks is deleted, and one it has is written or added. A frozen or sealed
+  object that would refuse a write is replaced.
+
+A value that a transform's `deserialize` returns and that is not a plain object
+or array, such as a `Date`, is written as it is.
+
+JSON holds no shared references. If `selected` and a row of `items` are one
+object, they come back as two as soon as their data differs from what the store
+holds. Store the row's id, and look the row up in a getter:
+
+```ts
+class ItemStore {
+  items: {id: number; title: string}[] = [];
+  selectedId: number | null = null;
+
+  get selected() {
+    return this.items.find((item) => item.id === this.selectedId);
+  }
+}
+```
 
 ### Why getters are excluded
 
@@ -324,13 +344,16 @@ record a key of its own.
 
 A storage deletion event changes no state. Calling `handle.clear()` in one tab
 does not reset another tab's in-memory state; it only lets a handle that was not
-writing write again. To broadcast a reset, assign the desired data and save it,
+writing write again. So does `localStorage.clear()`, for a handle whose `storage`
+is `localStorage` itself. To broadcast a reset, assign the desired data and save it,
 as the logout example does above.
 
 An event whose value has already been replaced in its storage area is ignored.
 This prevents a delayed event from rolling a newer local save back in the UI.
 Accepted remote updates cancel pending debounced auto-saves and do not write
-the restored state back to storage. A restore is all or nothing: it copies every value first, writes them in one transaction, and rolls back every write, in place ones included, if the result cannot be snapshotted, as with a record nested too deep for the engine; such a record is reported as `'parse'` with `persist-invalid`, and the next save replaces it. A nested `__proto__` key is dropped. A synchronous subscriber is told once, after the whole record is in; an edit it makes then is saved. This applies to initial hydration, manual `rehydrate()`, and accepted storage events.
+the restored state back to storage. So with `debounce`, an edit of this tab that is still waiting is replaced in the fields the other tab's record has, and is not saved: keep the debounce short where two tabs edit the same record.
+
+A restore is all or nothing: it writes in one transaction, and rolls back every write, in place ones included, if the result cannot be snapshotted, as with a record nested too deep for the engine; such a record is reported as `'parse'` with `persist-invalid`, and the next save replaces it. A nested `__proto__` key is dropped. A synchronous subscriber is told once, after the whole record is in; an edit it makes then is saved. This applies to initial hydration, manual `rehydrate()`, and accepted storage events.
 
 ### Overlapping async operations
 
@@ -340,6 +363,8 @@ state when requested and resolves after that write completes; a failed write
 reports through `onError` and does not block later writes.
 
 `rehydrate()` waits for writes/removals already requested through that handle.
+It restores what is in storage over what is in the store: an edit that is still
+waiting for its debounce is not in storage yet, so call `save()` first to keep it.
 If another read, an explicit `save()` or `clear()`, or an accepted storage event
 supersedes an in-flight read, its result is ignored. An ignored read still settles
 its promise.
@@ -654,6 +679,8 @@ function readTags(value: unknown): string[] {
 }
 ```
 
+`current` holds snapshots of the selected fields. A part of it that you return stands for the live object it was taken of, so a nested store or a reactive map that the record lacks stays as it is.
+
 ---
 
 ## The Handle
@@ -774,9 +801,11 @@ handle.dispose();
 
 // Mutations after this point are NOT written to storage.
 // Cross-tab sync listener is also removed.
-// Pending debounce timer is cancelled.
+// A save still waiting for its debounce, or for the end of this task, is dropped.
 todoStore.addTodo('This is not persisted');
 ```
+
+To keep the last edit, call `handle.save().catch(() => {})` just before `handle.dispose()`; a failure still reaches `onError`. With a synchronous storage it is written before `save()` returns, unless an earlier write of the handle is still settling.
 
 Pending storage reads that finish after disposal no longer apply state, clear expired entries, or invoke read-error callbacks. Hydration promises still settle when the read finishes. This prevents a retired React effect from overwriting a newer scope during Strict Mode replay, resets, or storage configuration changes. Already-issued adapter I/O is not cancelled; cleanup cannot undo a write already sent to storage. See the [typed context lifecycle example](./REACT_SCOPING.md).
 
@@ -786,10 +815,9 @@ Pending storage reads that finish after disposal no longer apply state, clear ex
 
 ## Multiple Persistence Targets
 
-To save different fields to different storage locations, attach and hydrate each
-handle in sequence before accepting edits. Each read tracks the version of the
-whole store. If two initial reads overlap, applying the first can cause the
-second to discard its saved value and write the in-memory default over it.
+To save different fields to different storage locations, attach one handle per
+location, each with its own `properties`. A restore touches only the fields of
+its handle, so their reads may overlap. Give each field to one handle only.
 
 ```ts
 const todoStore = createClassyStore(new TodoStore());
@@ -800,7 +828,6 @@ const items = persist(todoStore, {
   name: 'todo-items',
   properties: ['todos'],
 });
-await items.hydrated;
 
 // Persist UI filter to sessionStorage (resets on tab close)
 const filter = persist(todoStore, {
@@ -808,7 +835,8 @@ const filter = persist(todoStore, {
   storage: sessionStorage,
   properties: ['filter'],
 });
-await filter.hydrated;
+
+await Promise.all([items.hydrated, filter.hydrated]);
 ```
 
 ## Putting It All Together

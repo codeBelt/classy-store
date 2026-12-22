@@ -2018,6 +2018,8 @@ class Counter extends ClassyStore {
   };
 }
 
+// Data is replaced; an object with behaviour of its own, or one something
+// subscribes to, is restored in place (decision 49).
 describe('devtools: a jump by JSON goes down into the live containers', () => {
   afterEach(() => {
     deleteExtension();
@@ -2047,7 +2049,7 @@ describe('devtools: a jump by JSON goes down into the live containers', () => {
     expect(seen).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps the identity and the snapshot of an unchanged row, and writes a changed row in place', () => {
+  it('keeps the identity and the snapshot of an unchanged row, and replaces a changed row', () => {
     const sent = fakeExtension();
     const store = createClassyStore({
       rows: [
@@ -2080,17 +2082,19 @@ describe('devtools: a jump by JSON goes down into the live containers', () => {
 
     expect(store.rows[0]).toBe(first);
     expect(snapshot(store).rows[0]).toBe(firstSnapshot);
-    expect(store.rows[1]).toBe(second);
-    expect(second.done).toBe(true);
-    expect(keysWritten).toEqual(['{"id":2,"done":true}']);
+    expect(store.rows[1]).not.toBe(second);
+    expect({...store.rows[1]}).toEqual({id: 2, done: true});
+    expect(second.done).toBe(false);
+    expect(keysWritten).toEqual([]);
   });
 
-  it('copies a row past the end of the live list, and shortens a list in place', () => {
+  it('lengthens and shortens a list as a new list, in place when something subscribes to it', () => {
     const sent = fakeExtension();
     const store = createClassyStore({rows: [{id: 1}], tags: ['a', 'b', 'c']});
     connect(store);
     const rows = store.rows;
     const tags = store.tags;
+    subscribe(tags, () => {});
     const [first] = rows;
 
     dispatch(
@@ -2099,7 +2103,8 @@ describe('devtools: a jump by JSON goes down into the live containers', () => {
       {rows: [{id: 1}, {id: 2}], tags: ['a']},
     );
 
-    expect(store.rows).toBe(rows);
+    expect(store.rows).not.toBe(rows);
+    expect(rows).toHaveLength(1);
     expect(store.rows[0]).toBe(first);
     expect({...store.rows[1]}).toEqual({id: 2});
     expect(Object.getPrototypeOf(store.rows[1])).toBe(Object.prototype);
@@ -2117,6 +2122,8 @@ describe('devtools: a jump by JSON goes down into the live containers', () => {
     Object.defineProperty(store.locked, 'fixed', {writable: false});
     connect(store);
     const {sealed, locked} = store;
+    subscribe(sealed, () => {});
+    subscribe(locked, () => {});
 
     dispatch(
       sent[0],
@@ -2137,6 +2144,7 @@ describe('devtools: a jump by JSON goes down into the live containers', () => {
     Object.seal(store.sealed);
     connect(store);
     const {sealed} = store;
+    subscribe(sealed, () => {});
 
     dispatch(
       sent[0],
@@ -2162,8 +2170,9 @@ describe('devtools: a jump by JSON goes down into the live containers', () => {
       {nested: {a: 1, added: {deep: true}}, rootAdded: 1},
     );
 
-    expect(store.nested).toBe(nested);
-    expect(nested.added).toEqual({deep: true});
+    expect(store.nested).not.toBe(nested);
+    expect(store.nested.added).toEqual({deep: true});
+    expect(Object.keys(nested)).toEqual(['a']);
     expect(Object.keys(store)).toEqual(['nested']);
   });
 
@@ -2190,7 +2199,7 @@ describe('devtools: a jump by JSON goes down into the live containers', () => {
     expect((store.nested.other as () => string)()).toBe('kept');
   });
 
-  it('enters each live object once: a second reference gets it back as it is', () => {
+  it('gives each place the data the state has for it, where the store holds one object twice', () => {
     const sent = fakeExtension();
     const store = createClassyStore({
       a: {n: 1} as {n: number; self?: unknown},
@@ -2207,10 +2216,40 @@ describe('devtools: a jump by JSON goes down into the live containers', () => {
       {a: {n: 2, self: {a: {n: 9}}}, b: {n: 3}},
     );
 
-    expect(store.a).toBe(shared);
-    expect(store.b).toBe(shared);
-    expect(shared.n).toBe(2);
+    expect(snapshot(store)).toEqual({
+      a: {n: 2, self: {a: {n: 9}}},
+      b: {n: 3},
+    } as never);
+    expect(store.a).not.toBe(shared);
+    expect(shared.n).toBe(1);
     expect(shared.self).toBe(store);
+  });
+
+  it('enters an object it keeps once: a second place gets it back while the data is the same', () => {
+    const sent = fakeExtension();
+    const child = new Counter();
+    const store = createClassyStore({
+      a: child,
+      b: child as unknown,
+      c: child as unknown,
+    });
+    connect(store);
+
+    dispatch(
+      sent[0],
+      {type: 'JUMP_TO_STATE', actionId: 40},
+      {
+        a: {count: 5, label: 'counter'},
+        b: {count: 5, label: 'counter'},
+        c: {count: 6, label: 'counter'},
+      },
+    );
+
+    expect(store.a).toBe(child);
+    expect(store.b).toBe(child);
+    expect(child.count).toBe(5);
+    expect(store.c).not.toBe(child);
+    expect(store.c).toEqual({count: 6, label: 'counter'});
   });
 
   it('copies a value whose live field is not a container of the same kind', () => {
@@ -2245,6 +2284,7 @@ describe('devtools: a jump by JSON goes down into the live containers', () => {
     const store = createClassyStore({bare: bare as Record<string, unknown>});
     connect(store);
     const live = store.bare;
+    subscribe(live, () => {});
 
     dispatch(sent[0], {
       type: 'IMPORT_STATE',
@@ -2267,6 +2307,7 @@ describe('devtools: a jump by JSON goes down into the live containers', () => {
     Object.preventExtensions(store.bare);
     connect(store);
     const live = store.bare;
+    subscribe(live, () => {});
 
     dispatch(sent[0], {
       type: 'IMPORT_STATE',
@@ -2281,7 +2322,7 @@ describe('devtools: a jump by JSON goes down into the live containers', () => {
     expect(live.a).toBe(2);
   });
 
-  it('puts one object of the state met twice at both places, as the object the first place restored', () => {
+  it('puts one object of the state met twice at both places, as one new object', () => {
     const sent = fakeExtension();
     const store = createClassyStore({a: {n: 1}, b: {n: 2}});
     connect(store);
@@ -2295,8 +2336,8 @@ describe('devtools: a jump by JSON goes down into the live containers', () => {
       nextLiftedState: {computedStates: [{state: {a: shared, b: shared}}]},
     });
 
-    expect(store.a).toBe(a);
-    expect(store.b).toBe(a);
-    expect(a.n).toBe(5);
+    expect(store.a).toBe(store.b);
+    expect(store.a.n).toBe(5);
+    expect(a.n).toBe(1);
   });
 });

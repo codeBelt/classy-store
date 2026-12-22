@@ -146,14 +146,18 @@ export function withHistory<T extends object>(
     },
 
     pause() {
-      if (disposed) return;
+      if (disposed || paused) return;
+      // An edit made in this same tick came before the pause: record it.
+      if (getVersion(proxyStore) !== recordedVersion) record();
       paused = true;
       status.update(readStatus());
     },
 
     resume() {
-      if (disposed) return;
+      if (disposed || !paused) return;
       paused = false;
+      // What was edited while paused is no entry, announced already or not.
+      recordedVersion = getVersion(proxyStore);
       status.update(readStatus());
     },
 

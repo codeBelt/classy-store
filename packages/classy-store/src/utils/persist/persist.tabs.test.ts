@@ -174,6 +174,61 @@ describe('a record from another tab (decision 21)', () => {
     await expect(handles[0].save()).rejects.toThrow('[persist-newer]');
   });
 
+  test('a custom adapter cannot tell which area was cleared, and keeps its record', async () => {
+    const backing = shared(record(2, {n: 7}));
+    const store = createClassyStore({n: 0});
+    handles.push(
+      persist(store, {
+        name: 'k',
+        storage: backing.storage,
+        version: 1,
+        syncTabs: true,
+        onError: () => {},
+      }),
+    );
+    globalThis.dispatchEvent(
+      new StorageEvent('storage', {
+        key: null,
+        newValue: null,
+        storageArea: localStorage,
+      }),
+    );
+    store.n = 1;
+    await tick();
+    expect(backing.saved).toBe(record(2, {n: 7}));
+  });
+
+  test('a blocked handle writes again when another tab clears the whole storage area', async () => {
+    localStorage.setItem('k', record(2, {n: 7}));
+    const store = createClassyStore({n: 0});
+    handles.push(
+      persist(store, {
+        name: 'k',
+        storage: localStorage,
+        version: 1,
+        syncTabs: true,
+        onError: () => {},
+      }),
+    );
+    const clearedArea = (storageArea: Storage) =>
+      globalThis.dispatchEvent(
+        new StorageEvent('storage', {key: null, newValue: null, storageArea}),
+      );
+
+    // The other area says nothing about this record.
+    clearedArea(sessionStorage);
+    store.n = 1;
+    await tick();
+    expect(localStorage.getItem('k')).toBe(record(2, {n: 7}));
+
+    localStorage.clear();
+    clearedArea(localStorage);
+    store.n = 2;
+    await tick();
+    expect(localStorage.getItem('k')).toBe(record(1, {n: 2}));
+    localStorage.clear();
+  });
+
   test.each([
     ['its removal', null],
     ['a record with nothing to keep', 'not json'],
